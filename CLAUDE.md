@@ -72,6 +72,8 @@ Python/
 ├── exportSegmentAreas.py                 # ACTIVE  export each KEPT segment's areaShoelace series (+capture time) to CSV, one file per belt speed
 ├── printPathFromObj.py                   # SIDE PROJECT (experimental, standalone)  reconstruct print path from a Rhino OBJ mesh + clad it with profiles (numpy+pyvista; off the pipeline)
 ├── VideoEditing/zoomInsert/              # SIDE PROJECT (video editing)  zoom insert + smoother effects for the presentation video (see VideoEditing/README.md; videos + work/ git-ignored)
+├── VideoEditing/profileArea2D/           # SIDE PROJECT (video editing, separate)  standalone 2D clip: one profile's cross-section area varying without breaking (see its README; videos git-ignored)
+├── VideoEditing/DigitalTwin/             # SIDE PROJECT (video editing, separate)  3D clip of the printPathFromObj digital twin: defects, layer-by-layer print, profile point clouds (see its README; videos git-ignored)
 ├── profileRegistration.py                # LEGACY  alignment/joining (dormant, has .y bug)
 ├── HDf5data/  ProfileData/  Pics/        # data & outputs (git-ignored)
 ├── old/  RandomOther/  testGIthubCircleSquare/  # scratch / experiments (incl. old entry points)

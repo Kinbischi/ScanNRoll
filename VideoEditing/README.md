@@ -1,4 +1,15 @@
-# VideoEditing — zoom insert for the presentation video (side project)
+# VideoEditing — presentation-video side projects
+
+Separate side things for the presentation video. None of them is part of the analysis pipeline, and they are
+independent of each other:
+
+| Folder | What | Docs |
+|---|---|---|
+| `zoomInsert/` | Zoom into the point cloud, spliced into `transitionToScanSequence_smooth.mp4`, + smoother tail effects | below |
+| `profileArea2D/` | Standalone 2D clip: one profile whose cross-section area varies over time without breaking | [`profileArea2D/README.md`](profileArea2D/README.md) |
+| `DigitalTwin/` | Standalone 3D clip of the `printPathFromObj` digital twin: whole object + defects, layers being printed, zoom onto the profile point clouds | [`DigitalTwin/README.md`](DigitalTwin/README.md) |
+
+## Zoom insert (`zoomInsert/`)
 
 **Separate side thing, not part of the analysis pipeline.** Nothing in the pipeline imports this folder; it only
 *reads* the processed cache (via `dataAnalysisSetup.load()`) and the plotting helpers, exactly like the first
@@ -15,7 +26,7 @@ inserted at 0:15:
 
 All videos (`*.mp4`) and the generated frames/caches (`work/`) are git-ignored; only the code is tracked.
 
-## Timeline of the new video
+### Timeline of the new video
 
 | New time | What |
 |---|---|
@@ -23,7 +34,7 @@ All videos (`*.mp4`) and the generated frames/caches (`work/`) are git-ignored; 
 | 15.00–22.63 | **zoom insert** (229 frames): 8-frame dissolve in from the original close-up; ease in and level out looking along the bead (profiles read as arcs of points) → slow drift along the belt → orbit to a side view (profiles read as a comb of point columns) → pull back to the exact close-up. Version B draws the profile line at 17.3–18.1 s, steps through 11 more profiles (every 4th, 1.8 mm apart) and fades out by 20.1 s |
 | 22.63–34.30 | **re-rendered tail** (original frames 450–799, static close-up) with smoother effects at the original event times (+7.63 s): blue edge points 24.70 s (crisp dots sweeping head→tail; hidden far-edge points semi-transparent), fade out 26.47 s; body colour sweep 28.87 s; rupture-tip sweep 30.23 s |
 
-## How to run (from the repo root, Python 3.11)
+### How to run (from the repo root, Python 3.11)
 
 ```bash
 py -3.11 VideoEditing/zoomInsert/render_insert.py      # insert base frames -> work/frames_base (~40 s)
@@ -36,7 +47,7 @@ Needs `pyvista`, `opencv-python`, `scipy` and an **ffmpeg with libx264 + aac** (
 PATH, else the Anaconda package-cache copy). Encode: H.264 CRF 16, yuv420p, 30 fps, the original's silent stereo
 audio padded to the new length; untagged colour like the original (ffmpeg default matrices both ways).
 
-## Files (`zoomInsert/`)
+### Files (`zoomInsert/`)
 
 | File | Role |
 |---|---|
@@ -50,7 +61,7 @@ audio padded to the new length; untagged colour like the original (ffmpeg defaul
 | `compose.py` | Splices original + insert + tail and encodes |
 | `pose_scaled_zscale.npy`, `orbit_close.npy` | The reconstructed close-up camera (see below) |
 
-## How the close-up camera was reconstructed
+### How the close-up camera was reconstructed
 
 The 3D part of the existing video was rendered by another session whose camera pose was not available, so it was
 fitted to the frames (static close-up, original frames 412–511):
@@ -67,7 +78,7 @@ fitted to the frames (static close-up, original frames 412–511):
 
 The exploratory fitting scripts were not kept; the result is stored in the two `.npy` files.
 
-## Caveats
+### Caveats
 
 - At the left frame edge the fitted camera shows a ~17x50 px sliver of the previous segment's floor gap that the
   original close-up does not; it is painted with the floor colour in the static tail and faded in the first/last

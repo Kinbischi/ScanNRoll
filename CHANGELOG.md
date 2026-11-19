@@ -9,6 +9,20 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **[Side project / video editing] DigitalTwin clip of the print-path-from-OBJ side project
+  (`VideoEditing/DigitalTwin/`, new; see its README).** Separate from the pipeline and the other video folders.
+  One continuous 26 s 3D shot built only from `printPathFromObj`'s functions and caches: the whole object orbiting
+  in height colours, the bead dimming while the tool's 12 red defect spheres pop in, a fly-in to the top of one
+  branch where the last 5 layers rewind and are printed again layer by layer (blue path leading, nozzle, current
+  layer green), then a zoom onto the newest bead dissolving into its profile point clouds. `.gitignore` now also
+  ignores videos in `VideoEditing/` subfolders.
+- **[Side project / video editing] 2D profile clip with a varying cross-section area
+  (`VideoEditing/profileArea2D/`, new; see its README).** Separate from the pipeline and from the zoom insert. A
+  15 s loopable clip of one real body profile (#60999) in 2D whose cross-section area thins (two neck-like dips),
+  swells and recovers (211–290 mm²) without breaking; not a real sequence (designed area curve, real shape). Width
+  and height follow the measured within-segment exponents (width ∝ A^0.375, height ∝ A^0.711), the shaded region
+  is exactly the `areaShoelace` polygon and the readout its area. Two versions: profile + readout + dashed mean
+  outline, and the same + a scrolling area-vs-time trace. Videos are git-ignored.
 - **[Side project / video editing] Zoom-into-the-point-cloud insert for the presentation video
   (`VideoEditing/zoomInsert/`, new; see `VideoEditing/README.md`).** Separate from the pipeline (imports nothing
   into it; only reads the processed cache + plotting helpers like the first `dataAnalysis` cell). Splices a 7.6 s
