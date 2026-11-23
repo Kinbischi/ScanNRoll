@@ -83,6 +83,23 @@ class profileData:
     rollerbandSpeed: Optional[float] = None
     viscoPump1_VMAflow: Optional[float] = None
     viscoPump2_AcceleratorFlow: Optional[float] = None
+    # --- Machine state when this cross-section was DEPOSITED (see plcData.join_plc_to_profiles) ---
+    # The sensor sits downstream of the nozzle, so what it scans left the nozzle some belt travel earlier.
+    # The channels above are the machine state at SCAN time (rollerbandSpeed then gives the spacing between
+    # profiles); these two are the state at the moment the scanned material was laid down, which is what
+    # shaped it. None where the PLC log does not reach back that far.
+    depositionSpeed: Optional[float] = None      # belt speed (m/s) when this cross-section left the nozzle
+    depositionPumpFlow: Optional[float] = None   # mortar pump flow (L/min) at that moment
+
+    @property
+    def isSpeedTransition(self) -> Optional[bool]:
+        """True where the belt speed at scan time differs from the speed this cross-section was deposited
+        at — i.e. the stretch right after a speed change, in which the sensor still sees material laid down
+        at the previous speed. Derived from `rollerbandSpeed` and `depositionSpeed`, not a stored field
+        (no cache slot); a 0/1 heat-map debug view. None if either speed is missing."""
+        if self.depositionSpeed is None or self.rollerbandSpeed is None:
+            return None
+        return self.depositionSpeed != self.rollerbandSpeed
 
     @property
     def isNotFlat(self) -> Optional[bool]:

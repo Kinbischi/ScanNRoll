@@ -26,34 +26,37 @@ Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading t
 sensor selection, PLC columns by name, PLC clock-offset estimate) and the shared speed-level definition
 (`plateau_levels`). Open items found along the way:
 
-- [ ] **Pump-off tail: decide together with the deposition-speed step.** Every run ends with 3–8 s in which
-      the mortar pump is already off while the belt still runs at its last speed (May Exp1: 5.7 s at
-      0.16 m/s); those profiles count as printing. Dropping them by the pump state at SCAN time raises the
-      last level's filament share by 3–6 points and its break rate by 5–8 % (Exp3Good1 +25 %), with the
-      median area unchanged — but it is the wrong criterion: in Exp3Good3Inverse it would discard exactly
-      the profiles that show the real 0.07 m/s bead (238 mm²) and keep the ones still showing the previous
-      speed's bead (185 mm²), because what the sensor scans was laid down ~0.5 m of belt travel earlier.
-      Use the pump state at DEPOSITION time, shifted like the speed.
+- [ ] **Switch the per-speed plots to the deposition speed (next part of the deposition step).**
+      `featureRates`, the stepwise `featurePlcTrends` and `featureProportion` still group by the scan-time
+      `rollerbandSpeed`; 12–19 % of a run's profiles sit in a speed transition and are attributed to the
+      wrong speed. Group by `depositionSpeed` instead (levels via `plateau_levels`), keeping the scan-time
+      speed for lengths and for the idle test (a standing belt shows the same cross-section over and over).
+      This changes the May per-speed numbers by design → new regression baseline.
+- [ ] **Pump-off tail: decide with that switch.** Material scanned while the belt moves but laid down after
+      the mortar pump was switched off (`depositionPumpFlow == 0`) is the run-out tail: 0–6 s per run, on the
+      last speed level. Leaving it out brings that level's mass balance in line with the others (Exp1Good
+      0.22 m/s: 90 % → 105 % of the pump flow; May Exp1 0.16 m/s: 88 % → 95 %; Exp1Ok 0.16 m/s: 99 % →
+      104 %). The pump state at SCAN time is the wrong criterion (in Exp3Good3Inverse it would discard
+      exactly the profiles showing the real 0.07 m/s bead). Proposed rule: a profile counts as printing only
+      if the pump was on when it was deposited.
 - [ ] **`exportSegmentAreas.py` has its own speed grouping** (median speed per segment, rounded to 2
       decimals, idle not excluded). Move it to `plateau_levels` when it is made run-aware.
 
-- [ ] **Open question: hand-measured vs. automatic PLC clock offset differ by ~2 s.** The pipeline joins
-      with the hand measurements (`PLC_OFFSET_S_BY_DAY`: 564 s for 2026-05-28, 657 s for 2026-09-30 —
-      decision of 2026-11-23); the automatic belt stop/start estimate (`plcData.estimate_plc_offset_error`)
-      is kept and logged per run but not used. It gives 562.2 s for May (Exp1 561.7 s, Exp2 562.7 s; Exp3
-      has no belt stop) and 659.0 s for September (median of 12 runs, 9 within 0.1 s): 2 s BELOW the hand
-      value in May, 2 s ABOVE it in September. A fixed machine delay would shift both days the same way, so
-      it cannot explain both. Things to check: does the PLC log the speed command or the measured belt
-      speed; how exactly the two clocks were read off; whether the capture PC's clock was stepped (NTP)
-      during the day. Single edges for reference: under the hand offsets the profiles freeze 2.1–2.2 s
-      AFTER the logged stop in May and 2.0 s BEFORE it in September; belt starts are less sharp than stops
-      in both campaigns. A trial reprocess of May Exp1 with 562.2 s moved the per-speed medians by < 1 %
-      (largest effects at the sparsely populated 0.06 m/s level), so the choice only matters near
-      speed-level boundaries.
-- [ ] **Per-run spread of the automatic offset estimate on 2026-09-30.** Exp3Good1 (656.0 s) and Exp6_2
+- [ ] **Why did the belt keep moving ~2 s after the logged stop in May?** With May's hand-measured 564 s
+      (which the bead delay confirms: 0.50 m / 0.54 m against the measured 0.5 m) the profiles freeze 2.11 s
+      (Exp1) and 2.18 s (Exp2) AFTER the logged belt stop; in September, with 659 s, the freeze coincides
+      with the logged stop to within 0.05 s. So the belt-stop estimate (`estimate_plc_offset_error`) reads
+      ~2 s low in May (562.2 s). Probably a difference in the PLC stop sequence between the two campaigns
+      (the September logs show an explicit ramp-down) — worth confirming in the PLC program, because it
+      decides whether the belt-stop estimate can be trusted on its own for a future day. Until then a new
+      day's offset should be checked with both the belt stops and the bead delay.
+- [ ] **Per-run spread of the belt-stop offset estimate on 2026-09-30.** Exp3Good1 (656.0 s) and Exp6_2
       (657.8 s) sit away from the day's 659.0 s median, Exp1Weird's estimate is far off, and Exp2Good2 has
-      no belt stop to estimate from. Irrelevant while the hand measurement is used; look at why if the
-      estimate is ever adopted.
+      no belt stop to estimate from. The day's value is used for all of them; look at why if it matters.
+- [ ] **The bead-delay check is not in the code.** The nozzle-to-sensor distance implied by an offset was
+      measured with a one-off script (delay of the area change after a clear speed step × the new speed).
+      If offsets for further days are needed, turn it into a small function next to
+      `estimate_plc_offset_error`.
 - [ ] **Findings of the per-run look at the seven W/C 1.375 runs (2026-11-23; thresholds deliberately left
       unchanged — one shared set for all materials for now).** All seven process cleanly and look
       physically sensible (mean area × belt speed is 98–111 % of the pump flow on nearly every plateau; beads

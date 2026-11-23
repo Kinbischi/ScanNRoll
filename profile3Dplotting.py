@@ -75,6 +75,10 @@ FEATURE_DISPLAY = {
     "flowVelocity": ("flowVelocity", 1.0, "m/s"),   # total pump flow / nozzle area (m/s; comparable to rollerbandSpeed)
     "conveyorExtrusionVelocityDifference": ("conveyorExtrusionVelocityDifference", 1.0, "m/s"),  # rollerbandSpeed - flowVelocity
     "rollerbandSpeed": ("rollerbandSpeed", 1.0, "m/s"),
+    # depositionSpeed = the belt speed when the scanned cross-section left the nozzle. Same colour group as
+    # rollerbandSpeed (the speed at scan time), so one colour means one speed in both views and switching
+    # between them shows the stretch after each speed change where the two differ (= isSpeedTransition).
+    "depositionSpeed": ("rollerbandSpeed", 1.0, "m/s"),
     "mortarPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
     "viscoPump1_VMAflow": ("viscoPump1_VMAflow", 1.0, "mL/min"),
     "viscoPump2_AcceleratorFlow": ("viscoPump2_AcceleratorFlow", 1.0, "mL/min"),
@@ -116,7 +120,8 @@ _RANK_SUFFIX = "__rank"          # per-feature companion array holding the [0, 1
 # `segmentSection` (the startup/body/rupture phase code) and `segmentNeck` (the neck marker) are coloured over
 # ALL points too, so each segment's phase / neck bands show full-width in the print context (off-segment = NaN).
 _ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousFilament", "defectLength",
-                                 "segmentSection", "segmentNeck", "segmentShapeStatus"})
+                                 "segmentSection", "segmentNeck", "segmentShapeStatus",
+                                 "isSpeedTransition"})  # 0/1 flag: also marks the gaps between segments
 
 
 def _feature_pointset(feature: str) -> "str | None":
@@ -216,6 +221,7 @@ _PLC_LABEL: dict[str, str] = {
     "rollerbandHeight": "rbHeight", "rollerbandSpeed": "rbSpeed", "viscoPump1_VMAflow": "visco1",
     "viscoPump2_AcceleratorFlow": "visco2", "pipePressureDifference": "pPipeDiff",
     "flowVelocity": "flowVel", "conveyorExtrusionVelocityDifference": "conv-extrVel",
+    "depositionSpeed": "depSpeed", "isSpeedTransition": "speedTrans",
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
 _SELECTOR_CHAR_PX = 11  # approx px per character (button labels, font 10) for sizing each row's button pitch

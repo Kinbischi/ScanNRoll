@@ -45,15 +45,15 @@ The system has two halves that meet at an HDF5 file:
 | `profileProcessingAlgorithms.py` | The processing functions that operate on lists of `profileData`: rotate, level, smooth, width detection, flatness flag, floor/filament categorisation, area, filament-segment volume, run lengths, segment-run cleanup, baseline fit, moving average (+ `FLATNESS_RMS_THRESHOLD`), the along-track spacing helper `profile_advance_distances` (shared with the 3D layout), and the shared definition of a **speed level** used by the per-speed plots: `plateau_levels(values, times)` (a stepwise channel's value counts as a level only where it is held for at least `MIN_LEVEL_DWELL_S`; ramp steps and blips are transients and belong to no level), `profile_times` (the per-profile clock) and the one `IDLE_SPEED` convention. Imports only `profilePointsClass`. | Active |
 | `segmentShape.py` | `measure_segment_shape()` — per-segment shape features describing how a filament segment's cross-section evolves along the print path (startup bulge → body taper → abrupt rupture): `segmentBodyThinning`/`segmentBodyThinningStability` (fit over the ±band body plateau), `segmentCriticalArea` + `segmentCriticalWidth` + `segmentRuptureLength` (all read at the derivative-cliff **rupture start**, gated by `segmentRuptures`), `segmentHeadOvershoot`, and a per-profile `segmentSection` flag (1 body / 2 rupture / 3 overshoot-peak; start + shoulder NaN). Broadcast per segment like the run aggregates. Imports `profilePointsClass` + `profileProcessingAlgorithms` (run helpers + spacing). | Active |
 | `profileLoading.py` | `load_profiles()` / `save_profiles()` — read/write `profileData` to HDF5. `save_profiles` writes the processed cache as a **columnar table** (padded `[N,L]` points, `[N,2]` index pairs, `[N]` scalar columns, names) for fast bulk loading; `load_profiles` reads that, and reads raw acquisition files (`x`/`z` + `arrival_time`, rest ignored), but **rejects** an old per-group *processed* cache with a "reprocess" error. `read_file_attrs()` returns file-level attributes (e.g. `raw_start`/`raw_end`). For a raw **multi-sensor** capture, `load_profiles(..., source_ip=)` / `count_profiles(..., source_ip=)` select one sensor by its `source_ip` attribute (its profiles are interleaved with the other sensors'; `start`/`end` then index that sensor's own sequence); the default None reads every profile, as for a single-sensor capture, and a sensor with no profiles in the file raises. | Active |
-| `plcData.py` | Load the machine PLC log (YT-Scope CSV) and join it to the profiles by timestamp. Owns the staging `PlcLog` dataclass, `load_plc_csv(path, offset_s)` (channels looked up **by column name**, so the log's column order and any additional columns don't matter; FILETIME→Unix, corrected by the clock offset passed in), `join_plc_to_profiles` (nearest-sample; drops profiles outside the mutual overlap), and `estimate_plc_offset_error` (finds how far an applied clock offset is off by aligning belt stop/start in the two streams — the profiles freeze while the belt stands still, the logged `rollerbandSpeed` is 0 — which has no transport delay; logged per run for information and available to estimate a day's offset, but the pipeline joins with the hand-measured offset). `PLC_COLUMNS` = the 10 raw CSV channels (drives parsing); `ALL_PLC_COLUMNS` = those + `DERIVED_PLC_COLUMNS` (`pipePressureDifference`, `flowVelocity`, `conveyorExtrusionVelocityDifference` — `profileData` properties computed from the raw channels, no cache slot) = the channel set the plots offer. Imports only `profilePointsClass`. | Active |
+| `plcData.py` | Load the machine PLC log (YT-Scope CSV) and join it to the profiles by timestamp. Owns the staging `PlcLog` dataclass, `load_plc_csv(path, offset_s)` (channels looked up **by column name**, so the log's column order and any additional columns don't matter; FILETIME→Unix, corrected by the clock offset passed in), `join_plc_to_profiles` (nearest-sample; drops profiles outside the mutual overlap), and `estimate_plc_offset_error` (finds how far an applied clock offset is off by aligning belt stop/start in the two streams — the profiles freeze while the belt stands still, the logged `rollerbandSpeed` is 0 — which has no transport delay; logged per run for information and available to estimate a day's offset, but the pipeline joins with the day's offset from the registry). The join also stores the machine state at **deposition** — `depositionSpeed` / `depositionPumpFlow`, read `NOZZLE_TO_SENSOR_DISTANCE_M` (0.5 m) of belt travel before the scan via `deposition_sample_indices`. `PLC_COLUMNS` = the 10 raw CSV channels (drives parsing); `ALL_PLC_COLUMNS` = those + `DERIVED_PLC_COLUMNS` (`pipePressureDifference`, `flowVelocity`, `conveyorExtrusionVelocityDifference` — `profileData` properties computed from the raw channels, no cache slot) = the channel set the plots offer. Imports only `profilePointsClass`. | Active |
 | `profile3Dplotting.py` | `plottingClass` — PyVista 3D rendering; builds the print path (per-profile along-track advance from `rollerbandSpeed` × dt, via `profile_advance_distances`, imported from `profileProcessingAlgorithms`) & tilt angles and places each profile along it — a serpentine **snake** (default; straights of `PATH_STRAIGHT_LENGTH` joined by U-turns of `PATH_TURN_RADIUS`) or one straight **linear** strip (`path="linear"`). Points are batched into one actor per `plot()` call (filterable by `category=` floor/filament and `section=` segment phase, `SEGMENT_SECTIONS`). Owns `FEATURE_DISPLAY` (feature → unit factor + label), the heat-map's display map. | Active |
 | `featureComparison.py` | `compare_features()` — matplotlib 2D comparison of per-profile features + PLC channels over time: a lone curve → its real units; several shown → an **"overlay y-axis" toggle** picks a shared real-unit axis when they share a unit (`shared_unit()`, incl. cross-family conversion like mL/min→L/min) else a robust normalised 0–1 overlay (percentile-clipped). Category-grouped, colour-matched `CheckButtons` panel to toggle/smooth curves. Owns the shared `_feature_values`/`_scale_range`/`_normalise`/`shared_unit` helpers. Imports `profilePointsClass` + `FEATURE_DISPLAY` + `group_by_category`. | Active |
 | `featurePlcTrends.py` | `plot_feature_plc_trends()` — matplotlib 2D feature-vs-PLC correlation plot, one `kind` per call: `"stepwise"` (discrete channel on x → box/violin per level) or `"continuous"` (hexbin density + trend, with **any subject on either axis** — a shared feature+channel pool feeds a single-select x-picker and multi-select y-panel, both category-grouped, so feature-vs-channel / channel-vs-channel / feature-vs-feature all work); Spearman r; several y → central trend lines on a shared real-unit axis (`shared_unit`) or normalised 0–1 per the **"overlay y-axis" toggle**. Live median/mean statistic radio, and (stepwise) a box/violin shape radio + channel radio; constant channels force-shown; idle excluded; fixed x-axis (stepwise). Segment/defect features are aggregated **per run** in the stepwise view (one point per segment/defect) with `n=` counts, a >3-runs box rule, and >0.5 m / cross-level exclusions. Reuses `featureComparison`'s value/scale helpers, `FEATURE_DISPLAY`, `group_by_category`, and `profileProcessingAlgorithms._contiguous_runs`. | Active |
 | `featureProportion.py` | `plot_feature_proportion()` — matplotlib **per-segment** proportionality scatter (one point per filament segment, run-collapsed like the stepwise run features). Each axis is a **product of up to two `feature ^ power` terms**, built live from four radio columns (x·term1/2, y·term1/2 + a power radio each), so you can test relations like `rollerbandSpeed · segmentCriticalWidth ∝ segmentCriticalArea²` (the default). Two readouts: a through-origin fit `y = k·x` (k, R², Pearson r) and the log-log fitted exponent m (the measured power); a linear/log-log axes toggle. Per-segment scalars = nan-median over the segment's non-idle profiles (a broadcast feature = its constant); colour = per-segment `rollerbandSpeed`. Reuses `featureComparison._feature_values`, `FEATURE_DISPLAY`, and `profileProcessingAlgorithms._contiguous_runs`/`_segment_mask`. | Active |
 | `featureRates.py` | `plot_feature_rates()` — matplotlib 2D bar plot of **pooled per-rollerband-speed rates**: one bar per speed level = a ratio of sums over ALL profiles/runs at that speed (no run-length / straddler filter), so sparse events + continuous filaments count (unlike the stepwise per-segment distribution). Each metric is a small `(_RateContext) → {speed: (value, n)}` function in the **`RATE_METRICS`** registry (add one to extend); ships `neckRate` (necks/m, pooled from the `segmentNeck` marker), `breakRate` (defect gaps/m), `ruptureFraction`. A left radio switches the metric. Imports only `profilePointsClass` + `profileProcessingAlgorithms` run helpers. | Active |
 | `profileRegistration.py` | Align overlapping profiles in x (ICP / `minimize`), detect left/right/centre profiles, join them into a combined profile. | Legacy (dormant) |
-| `datasetConfig.py` | **Run registry.** One frozen `Experiment` entry per run in `EXPERIMENTS` (raw file, PLC log, experiment day, water/clay ratio, VMA %, sensor to read, `use` flag, note), plus `PLC_OFFSET_S_BY_DAY` (how far the PLC clock runs ahead of the capture PC, one value per experiment day — the **hand measurements**, read off both clocks on the day; the automatic estimates and why they are not used are documented next to the table) and `ACTIVE` (the run the entry points use by default). `get_experiment(key)` looks a run up; `processed_file` / `material` / `plc_offset_s` are derived properties. It holds only facts about the recording — every run is processed by the same code with the same constants. `RAW_FILE` / `PLC_FILE` / `PROCESSED_FILE` remain as fixed aliases of the May Exp1 run (`LEGACY_KEY`) for the side projects that address its profiles by index; they do **not** follow `ACTIVE`. | Active |
-| `profileProcessing.py` | **Entry point (process).** Hosts the `process_profiles()` pipeline (composes the algorithm functions in order) and the run script `main(key)`: look the run up in the `datasetConfig` registry → load raw HDF5 → process → join the PLC log by timestamp (trims to the overlap) → write that run's processed-HDF5 cache with provenance attributes. `python profileProcessing.py` processes `ACTIVE`; `python profileProcessing.py <key> ...` any registered run(s). Each run is joined with its day's **hand-measured** PLC clock offset from the registry; its own automatic belt stop/start estimate is logged next to it for information only and never changes the result (a warning only when the two differ by more than 5 s — they are known to differ by about 2 s, see below). `python profileProcessing.py --estimate-offset <key> ...` only estimates the offset of the named runs from scratch and logs the median per day, for comparison with the registry; it writes nothing. Run once per run / when processing params change. | Active |
+| `datasetConfig.py` | **Run registry.** One frozen `Experiment` entry per run in `EXPERIMENTS` (raw file, PLC log, experiment day, water/clay ratio, VMA %, sensor to read, `use` flag, note), plus `PLC_OFFSET_S_BY_DAY` (how far the PLC clock runs ahead of the capture PC, one value per experiment day — the hand measurement of the day, checked against the data; how each value was arrived at is documented next to the table and in §4.1 "PLC clock offset") and `ACTIVE` (the run the entry points use by default). `get_experiment(key)` looks a run up; `processed_file` / `material` / `plc_offset_s` are derived properties. It holds only facts about the recording — every run is processed by the same code with the same constants. `RAW_FILE` / `PLC_FILE` / `PROCESSED_FILE` remain as fixed aliases of the May Exp1 run (`LEGACY_KEY`) for the side projects that address its profiles by index; they do **not** follow `ACTIVE`. | Active |
+| `profileProcessing.py` | **Entry point (process).** Hosts the `process_profiles()` pipeline (composes the algorithm functions in order) and the run script `main(key)`: look the run up in the `datasetConfig` registry → load raw HDF5 → process → join the PLC log by timestamp (trims to the overlap) → write that run's processed-HDF5 cache with provenance attributes. `python profileProcessing.py` processes `ACTIVE`; `python profileProcessing.py <key> ...` any registered run(s). Each run is joined with its day's PLC clock offset from the registry; its own automatic belt stop/start estimate is logged next to it for information only and never changes the result (a warning only when the two differ by more than 5 s — on the May day they are known to differ by about 2 s, see below). `python profileProcessing.py --estimate-offset <key> ...` only estimates the offset of the named runs from scratch and logs the median per day, for comparison with the registry; it writes nothing. Run once per run / when processing params change. | Active |
 | `dataAnalysis.py` | **Entry point (plot workbench).** Cell-based (`# %%`) file: each cell self-bootstraps from `dataAnalysisSetup` (`from dataAnalysisSetup import …` + `raw, processed = load()`) so any cell can be run first, then plots flexibly in 3D (PyVista, native window) — a togglable preprocessing overlay + the feature heat-map — plus the 2D feature-vs-time comparison and feature-vs-PLC correlation views. No processing on this path (uses the cache, not `process_profiles`). | Active |
 | `dataAnalysisSetup.py` | **Workbench setup for `dataAnalysis`.** Imports, display config (PyVista + matplotlib Qt backend), the tunable constants (`PROFILE_STEP` / feature lists), and a cached `load(key=None)` (one run's processed cache + raw reconstruction; the default run is `datasetConfig.ACTIVE`, re-read on every call so editing it switches runs without a kernel restart; `load("<key>")` loads any registered run; `load(force=True)` re-reads from disk). One run is held at a time. Importable so every cell can be run first. | Active |
 | `regressionCheck.py` | **Temporary tool for the multi-material refactor.** `save` snapshots the May Exp1 processed cache plus the headless numbers behind the aggregating 2D plots (rates, stepwise feature-vs-PLC, proportionality); `compare` checks the current cache + plot numbers against that snapshot (additions allowed, changes reported). Baseline files live next to the cache in the git-ignored data folder. Imports the plot classes + `dataAnalysisSetup` constants; nothing imports it. | Tool (temporary) |
@@ -349,29 +349,58 @@ smoothed slope, keeps the **outermost** peaks (intermediate peaks ignored; `NaN`
 two), then walks each flank down to its foot. The per-profile alternative (`rotate_pointcloud` +
 `translate_floor_to_zero`) is kept but dormant.
 
-#### PLC clock offset — hand measurement (used) vs. automatic estimate (logged only)
+#### PLC clock offset — the day's value, and the two checks behind it
 
 The PLC controller and the capture PC run on separate clocks; the PLC is ahead by roughly ten minutes, by
-an amount that differs per experiment day. The join subtracts that offset from the PLC timestamps.
+an amount that differs per experiment day. The join subtracts that offset from the PLC timestamps. Every
+run of a day uses the same value, `datasetConfig.PLC_OFFSET_S_BY_DAY` (decisions of 2026-11-23):
 
-- **What is used:** the **hand measurement** of each day — both clocks read off on the day and written
-  down. `datasetConfig.PLC_OFFSET_S_BY_DAY`: 564 s for 2026-05-28, 657 s for 2026-09-30. Every run of a
-  day uses the same value (decision of 2026-11-23).
-- **What also exists:** an **automatic estimate**, `plcData.estimate_plc_offset_error`. While the belt
-  stands still the sensor scans the same cross-section again and again, so consecutive profiles are
-  identical up to sensor noise (median |dz| ≤ 1 unit, against 3–4 when moving). A belt stop/start is
-  therefore visible in the profiles and in the logged `rollerbandSpeed`, with no transport delay between
-  them; the log is slid against the profiles to the shift where the two moving/standing signals agree
-  best. `profileProcessing.main` logs each run's estimate next to the offset used, and
-  `python profileProcessing.py --estimate-offset <keys>` estimates from scratch.
-- **Why the estimate is not used (yet):** it differs from the hand measurements by about 2 s, in
-  **opposite directions** on the two days — 562.2 s in May (2 s below the hand value; median of Exp1
-  561.7 s and Exp2 562.7 s) and 659.0 s in September (2 s above; median of 12 runs, 9 within 0.1 s). A
-  fixed machine delay, such as the belt halting slightly after the logged stop, would shift both days the
-  same way and so cannot explain both; the cause is open (tracked in [TODO.md](TODO.md)). Single runs can
-  also be off by 1–3 s, and a run in which the belt never stops gives no estimate.
-- **To switch a day to the estimate:** replace its value in `PLC_OFFSET_S_BY_DAY` and reprocess that
-  day's runs. Each cache records the offset it was joined with (`plc_offset_s` attribute).
+- **2026-05-28: 564 s** — the hand measurement (both clocks read off on the day and written down).
+- **2026-09-30: 659 s** — the hand note of that day gives the PLC clock to the minute only (at least
+  657 s); 659 s is the value inside that minute that the data pin down, by the two checks below.
+
+Two independent checks exist for an offset:
+
+1. **Belt stops** (`plcData.estimate_plc_offset_error`). While the belt stands still the sensor scans the
+   same cross-section again and again, so consecutive profiles are identical up to sensor noise (median
+   |dz| ≤ 1 unit, against 3–4 when moving). A belt stop/start is therefore visible in the profiles and in
+   the logged `rollerbandSpeed` with no transport delay between them; the log is slid against the profiles
+   to the shift where the two moving/standing signals agree best. `profileProcessing.main` logs each run's
+   estimate next to the offset used (information only — it never changes the join), and
+   `python profileProcessing.py --estimate-offset <keys>` estimates from scratch.
+2. **Bead delay.** A cross-section is scanned one nozzle-to-sensor distance of belt travel after it was
+   laid down, so the bead reacts to a speed step with a delay of distance / new speed. Measuring that
+   delay at a clear step gives the distance the offset implies, to be compared with the measured ~0.5 m.
+
+| Day | Offset used | Belt-stop estimate | Distance implied by the bead delay |
+| --- | --- | --- | --- |
+| 2026-05-28 | 564 s | 562.2 s (Exp1 561.7 s, Exp2 562.7 s) | 0.50 m and 0.54 m at two steps (562.2 s would give 0.54 m and 0.64 m) |
+| 2026-09-30 | 659 s | 659.0 s (median of 12 runs, 9 within 0.1 s) | 0.47–0.50 m at five steps (657 s would give 0.27–0.35 m) |
+
+In September both checks agree on 659 s. In May the bead delay supports the hand-measured 564 s, while
+the belt-stop estimate is ~2 s lower: under 564 s the profiles freeze about 2.1 s *after* the logged stop
+in both runs that have one, i.e. the belt apparently kept moving for ~2 s after the logged stop that day.
+That is why the belt-stop estimate is informative but not used on its own; single runs can also be off by
+1–3 s, and a run in which the belt never stops gives none. To change a day's offset, replace its value in
+`PLC_OFFSET_S_BY_DAY` and reprocess that day's runs; each cache records the offset it was joined with
+(`plc_offset_s` attribute).
+
+#### Deposition speed — the belt speed that shaped the scanned cross-section
+
+The sensor's laser line is `plcData.NOZZLE_TO_SENSOR_DISTANCE_M` (0.5 m, one value for all runs) of belt
+travel downstream of the nozzle. `rollerbandSpeed` on a profile is the belt speed at **scan** time — the
+right basis for the spacing between profiles — but the cross-section it shows left the nozzle earlier, at
+whatever speed the belt had then. `join_plc_to_profiles` therefore also stores the machine state at
+**deposition**: it integrates the logged belt speed to a belt position (`deposition_sample_indices`),
+steps `NOZZLE_TO_SENSOR_DISTANCE_M` back from the position at scan time, and reads the PLC sample in force
+when the belt passed that point — `depositionSpeed` (m/s) and `depositionPumpFlow` (mortar pump, L/min).
+The delay is therefore not a fixed time: it is long at low speed (25 s at 0.02 m/s), short at high speed
+(2.3 s at 0.22 m/s), and follows speed changes and stops along the way. Both fields stay unset where the
+log does not reach back far enough (the first profiles of a run). `isSpeedTransition` (a `profileData`
+property) is True where the two speeds differ — the stretch right after each speed change in which the
+sensor still sees material laid down at the previous speed. The plots offer `depositionSpeed` and
+`isSpeedTransition` next to `rollerbandSpeed` (heat map: same colour range as `rollerbandSpeed`, so one
+colour means one speed in both views). The per-speed plots still group by the scan-time speed for now.
 
 ### 4.2 Acquisition pipeline (`rawProfileUdpCapturing.py`)
 
@@ -459,12 +488,14 @@ reads instead of ~N tiny per-group reads (measured **~142 s → ~5 s** on the 90
   (cleaned "part of a real filament segment", from `clean_flat_runs`), `isContinuousFilament` (an `isSegment`
   run too long to be a discrete segment, from `classify_continuous_filaments`), `flatness` (line-fit RMS residual; unset for
   the default floor-based flat method), `arrivalTime` (absolute Unix capture time), `sensorTime` (sensor clock
-  seconds, for inter-profile dt), and the 10 joined PLC channels (`mortarPumpFlow`, `pressure*`,
-  `printHead*`, `rollerband*`, `viscoPump*`).
+  seconds, for inter-profile dt), the 10 joined PLC channels (`mortarPumpFlow`, `pressure*`,
+  `printHead*`, `rollerband*`, `viscoPump*`), and the deposition-time state `depositionSpeed` /
+  `depositionPumpFlow` (unset where the PLC log does not reach back far enough).
 - **`/names`** — `[N]` strings.
 - **File attributes**: `layout = "columnar"`, `n_profiles`, `kind = "processed"`, `source_file`
   (provenance), `experiment` / `material` / `plc_file` / `plc_offset_s` (which registry run the cache is,
-  its material label, and the PLC log + clock offset it was joined with), `source_ip` (the sensor read,
+  its material label, and the PLC log + clock offset it was joined with), `nozzle_to_sensor_m` (the
+  distance behind `depositionSpeed`), `source_ip` (the sensor read,
   only on caches built from a multi-sensor capture), `raw_start`/`raw_end` (the raw
   index span the cache covers — counted within that sensor's profiles — after the PLC-overlap
   trim), and `level_angle`/`level_offset` — the uniform leveling transform. The plot workbench

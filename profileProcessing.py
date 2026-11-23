@@ -10,7 +10,9 @@ import logging
 import numpy as np
 
 from datasetConfig import PLC_OFFSET_S_BY_DAY, Experiment, get_experiment
-from plcData import PlcLog, estimate_plc_offset_error, join_plc_to_profiles, load_plc_csv
+from plcData import (
+    NOZZLE_TO_SENSOR_DISTANCE_M, PlcLog, estimate_plc_offset_error, join_plc_to_profiles, load_plc_csv,
+)
 from profileLoading import count_profiles, load_profiles, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
@@ -48,10 +50,10 @@ END_PROFILE = None
 SEED_USE_PROFILE_BASELINE = True   # categorize_floor_points
 GROW_USE_PROFILE_BASELINE = False  # grow_profile_points
 
-# Per-run check of the day's PLC clock offset (see _check_plc_offset). The offset used is the hand measurement
-# from the registry; the automatic estimate is only logged next to it. The two are known to differ by about
-# 2 s (see datasetConfig.PLC_OFFSET_S_BY_DAY), so the warning threshold sits above that: it is meant to catch
-# a real mistake (a wrong day entry, a PLC log paired with the wrong capture), not that known gap.
+# Per-run check of the day's PLC clock offset (see _check_plc_offset). The offset used is the day's value from
+# the registry; the automatic belt-stop estimate is only logged next to it. On the May day the two are known
+# to differ by about 2 s (see datasetConfig.PLC_OFFSET_S_BY_DAY), so the warning threshold sits above that: it
+# is meant to catch a real mistake (a wrong day entry, a PLC log paired with the wrong capture), not that gap.
 OFFSET_CHECK_SEARCH_S = 30.0     # how far (+/- s) around the day's offset the run's own estimate is searched
 OFFSET_CHECK_TOLERANCE_S = 5.0   # warn when the run's own estimate differs from the day's offset by more (s)
 
@@ -128,7 +130,8 @@ def main(key: str | None = None) -> None:
 
     # Provenance of the cache: which run it is and what it was built from (file attributes only).
     provenance = {"experiment": exp.key, "material": exp.material,
-                  "plc_file": exp.plc_file, "plc_offset_s": exp.plc_offset_s}
+                  "plc_file": exp.plc_file, "plc_offset_s": exp.plc_offset_s,
+                  "nozzle_to_sensor_m": NOZZLE_TO_SENSOR_DISTANCE_M}
     if exp.source_ip is not None:  # single-sensor captures have no sensor selection to record
         provenance["source_ip"] = exp.source_ip
     save_profiles(profiles, exp.processed_file, kind="processed", source_file=exp.raw_file,
@@ -141,9 +144,9 @@ def main(key: str | None = None) -> None:
 def _check_plc_offset(profiles: list[profileData], plc: PlcLog, exp: Experiment) -> None:
     """Log THIS run's automatic PLC clock-offset estimate next to the offset actually used.
 
-    For information only: the run is always joined with the day's hand-measured offset from the registry;
-    the estimate (belt stop/start in the profiles vs. the log) never changes the result. Warns when it
-    differs from the offset used by more than `OFFSET_CHECK_TOLERANCE_S`.
+    For information only: the run is always joined with its day's offset from the registry; the estimate
+    (belt stop/start in the profiles vs. the log) never changes the result. Warns when it differs from the
+    offset used by more than `OFFSET_CHECK_TOLERANCE_S`.
     """
     result = estimate_plc_offset_error(profiles, plc, search_s=OFFSET_CHECK_SEARCH_S)
     if result is None:
@@ -152,16 +155,16 @@ def _check_plc_offset(profiles: list[profileData], plc: PlcLog, exp: Experiment)
         return
     error_s, agreement = result
     level = logging.WARNING if abs(error_s) > OFFSET_CHECK_TOLERANCE_S else logging.INFO
-    logger.log(level, "PLC offset check: run %s is joined with the hand-measured %.1f s; its automatic estimate "
-               "(belt stop/start) is %.2f s (difference %+.2f s, agreement %.3f) — not used",
+    logger.log(level, "PLC offset check: run %s is joined with the day's %.1f s; its automatic estimate "
+               "(belt stop/start) is %.2f s (difference %+.2f s, agreement %.3f) — for information, not used",
                exp.key, exp.plc_offset_s, exp.plc_offset_s + error_s, error_s, agreement)
 
 
 def estimate_offsets(keys: list[str]) -> None:
     """Estimate the PLC clock offset of each named run from scratch and log the median per experiment day.
 
-    For comparison with the hand-measured offsets in `datasetConfig.PLC_OFFSET_S_BY_DAY` (which the pipeline
-    uses). The per-day median is the robust figure: single runs can be off by a few seconds, and a run without
+    For comparison with the offsets in `datasetConfig.PLC_OFFSET_S_BY_DAY` (which the pipeline uses). The
+    per-day median is the robust figure: single runs can be off by a few seconds, and a run without
     a belt stop/start gives no estimate. Reads the raw files only; writes nothing.
     """
     by_day: dict[str, list[float]] = {}
@@ -176,7 +179,7 @@ def estimate_offsets(keys: list[str]) -> None:
         logger.info("%s (%s): PLC clock offset %.2f s (agreement %.3f)", exp.key, exp.day, offset_s, agreement)
         by_day.setdefault(exp.day, []).append(offset_s)
     for day, offsets in by_day.items():
-        logger.info("%s: median %.2f s over %d run(s), spread %.2f..%.2f s — registry (hand-measured, used): %s", day,
+        logger.info("%s: median %.2f s over %d run(s), spread %.2f..%.2f s — registry (used): %s", day,
                     float(np.median(offsets)), len(offsets), min(offsets), max(offsets),
                     PLC_OFFSET_S_BY_DAY.get(day, "no entry"))
 

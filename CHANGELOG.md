@@ -9,6 +9,41 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Deposition speed: the belt speed that shaped the scanned cross-section — fourth code step of the
+  multi-material extension, part a (`plcData.py`, `profilePointsClass.py`, `profile3Dplotting.py`,
+  `profileProcessing.py`, `datasetConfig.py`).** The sensor's laser line is 0.5 m of belt travel downstream
+  of the nozzle (`plcData.NOZZLE_TO_SENSOR_DISTANCE_M`, one value for all runs), so a profile shows material
+  that left the nozzle earlier, at whatever speed the belt had then.
+  - *New stored fields.* `join_plc_to_profiles` now also stores the machine state at deposition:
+    `depositionSpeed` (m/s) and `depositionPumpFlow` (mortar pump, L/min). New
+    `deposition_sample_indices(plc, scan_times, distance_m)` integrates the logged belt speed to a belt
+    position, steps the distance back from the position at scan time and returns the PLC sample in force
+    when the belt passed that point — so the delay is 25 s at 0.02 m/s and 2.3 s at 0.22 m/s, and speed
+    changes and stops on the way are handled. Both fields stay unset where the log does not reach back
+    (the first seconds of a run). `rollerbandSpeed` is untouched: it stays the scan-time speed that gives
+    the spacing between profiles. **Needs a reprocess** (done for the three May runs and the seven
+    W/C 1.375 September runs); an older cache loads with the new fields empty.
+  - *Debug views.* New `profileData.isSpeedTransition` property (scan-time speed ≠ deposition speed: the
+    0.5 m after each speed change in which the sensor still sees the previous speed's bead).
+    `depositionSpeed` and `isSpeedTransition` are offered by all plots right after `rollerbandSpeed`
+    (`plcData.ALL_PLC_COLUMNS`); in the heat map the two speeds share one colour range, so one colour is
+    one speed in both views, and `isSpeedTransition` is drawn over all points. The cache records the
+    distance used (`nozzle_to_sensor_m` attribute).
+  - *September's PLC clock offset settled at 659 s (was briefly 657 s).* How late the bead reacts to a
+    speed step gives the nozzle-to-sensor distance an offset implies: with 659 s five steps give
+    0.47–0.50 m, matching the measured ~0.5 m; with the handwritten 657 s they give 0.27–0.35 m (the note
+    records the PLC clock to the minute only, so 659 s is within what it allows). The belt stops say
+    659.0 s too. May's hand-measured 564 s passes the same check (0.50 m and 0.54 m) and stays. See
+    ARCHITECTURE.md §4.1 ("PLC clock offset").
+  - *What it shows.* 16–21 % of the profiles of a run sit in a speed transition, i.e. were attributed to
+    the wrong speed. Mean area × speed per level (mass balance, % of the pump flow) is flatter when
+    grouped by deposition speed: Exp1Good 102–116 % → 101–105 %, Exp1Ok 95–111 % → 104–111 %, May Exp1
+    56–108 % → 77–95 %; the 3 s running mean of area × speed varies less along a run (CV: Exp1Good
+    0.165 → 0.063, Exp1Ok 0.116 → 0.052, May Exp1 0.418 → 0.284).
+  - *Not changed yet.* The per-speed plots (`featureRates`, the stepwise `featurePlcTrends`,
+    `featureProportion`) still group by the scan-time speed; switching them is the next part. May Exp1's
+    existing numbers are identical to the baseline (the cache only gained the two fields).
+    New `tests/test_deposition.py` (5 tests).
 - **One shared definition of a "speed level" — third code step of the multi-material extension
   (`profileProcessingAlgorithms.py`, `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`).**
   New pure `plateau_levels(values, times, min_dwell_s=MIN_LEVEL_DWELL_S)`: a stepwise channel's value is
@@ -49,13 +84,13 @@ This project does not yet use formal version numbers; changes accumulate under
     anything. On 2026-09-30 it gives a median of 659.05 s over 12 runs (9 within 0.1 s; Exp3Good1 656.0 s,
     Exp6_2 657.8 s and Exp1Weird are off, Exp2Good2 has no belt stop); on 2026-05-28 it gives 561.7 s
     (Exp1) and 562.7 s (Exp2; Exp3 has no belt stop), median 562.2 s.
-  - *The hand measurements stay the default (decision of 2026-11-23).* The estimate differs from the
-    hand-measured offsets (657 s and 564 s) by about 2 s, in opposite directions on the two days, and the
-    reason is not understood (a fixed machine delay would shift both days the same way). So every run is
-    joined with its day's hand-measured offset from `datasetConfig.PLC_OFFSET_S_BY_DAY`; the estimator is
-    kept, and `profileProcessing.main` logs each run's estimate next to the offset used, for information
-    only (WARNING only beyond 5 s, i.e. for a real mismatch such as a wrong day entry). Documented in the
-    registry comment and in ARCHITECTURE.md ("PLC clock offset").
+  - *The estimate informs, it does not decide (decision of 2026-11-23).* It differs from the handwritten
+    offsets (657 s and 564 s) by about 2 s, in opposite directions on the two days. Every run is joined
+    with its day's offset from `datasetConfig.PLC_OFFSET_S_BY_DAY`; the estimator is kept, and
+    `profileProcessing.main` logs each run's estimate next to the offset used, for information only
+    (WARNING only beyond 5 s, i.e. for a real mismatch such as a wrong day entry). Which value each day
+    uses, and why, is in the deposition-speed entry above, the registry comment and ARCHITECTURE.md
+    ("PLC clock offset").
   - *Tests.* First pytest suite: `tests/test_ingest.py` (14 tests on synthetic files — sensor selection,
     by-name PLC columns incl. the reordered 13-column layout, offset handling, the offset estimate) plus
     `pytest.ini` (blocks a broken third-party plugin of the Anaconda install that aborts every pytest run).
@@ -73,8 +108,9 @@ This project does not yet use formal version numbers; changes accumulate under
   (`EXPERIMENTS`: the three May 2026 runs + the 13 runs of the 2026-09-30 clay/water/VMA campaign) holding only
   facts about the recording — raw file, PLC log, experiment day, water/clay ratio, VMA %, sensor to read, a
   `use` flag and a note — with derived `processed_file` / `material` / `plc_offset_s`. The PLC clock offset
-  moved from one global constant to `PLC_OFFSET_S_BY_DAY`, one hand-measured value per experiment day
-  (564 s for 2026-05-28, unchanged; 657 s for 2026-09-30). `ACTIVE` names the default run; `get_experiment(key)` looks one up.
+  moved from one global constant to `PLC_OFFSET_S_BY_DAY`, one value per experiment day
+  (564 s for 2026-05-28, unchanged; 659 s for 2026-09-30 — see the deposition-speed entry above for how
+  that value was settled). `ACTIVE` names the default run; `get_experiment(key)` looks one up.
   `python profileProcessing.py [key ...]` processes the active or the named run(s) and stamps the cache with
   provenance attributes (`experiment`, `material`, `plc_file`, `plc_offset_s`). The workbench
   `load(key=None, force=False)` loads any registered run, re-reads `ACTIVE` on every call (switch runs

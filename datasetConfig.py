@@ -22,23 +22,29 @@ CENTRE_SENSOR_IP = "192.168.0.101"
 # Subtracted from the PLC timestamps so the PLC log shares the profiles' `arrivalTime` clock. It is a property
 # of the day (two free-running clocks), not of a single run.
 #
-# THE VALUES USED ARE THE HAND MEASUREMENTS — both clocks read off on the day (decision of 2026-11-23):
-#   2026-05-28: 564 s  (9 min 24 s)
-#   2026-09-30: 657 s  (PLC 10:46 vs PC 10:35:03 = 10 min 57 s; see experimentDescription_VMAchanges.txt)
+# THE VALUES USED (decisions of 2026-11-23) — the hand measurement of the day (both clocks read off and
+# written down), checked against the data:
+#   2026-05-28: 564 s — the hand measurement (9 min 24 s).
+#   2026-09-30: 659 s — the hand note gives the PLC clock to the minute only (PLC 10:46 vs PC 10:35:03, so
+#               at least 657 s); 659 s is the value inside that minute that the data pin down, two ways:
+#               (1) belt stops: the profiles freeze when the logged belt speed goes to 0 (9 of 12 runs
+#                   within 0.1 s of 659.0 s; with 657 s the belt would freeze 2 s BEFORE its logged stop);
+#               (2) bead delay: how late the bead reacts to a speed step gives the nozzle -> sensor distance
+#                   — 0.47-0.50 m at five steps with 659 s, matching the measured ~0.5 m (0.27-0.35 m with
+#                   657 s).
+# May's 564 s passes check (2) as it stands (0.50 m and 0.54 m at two steps).
 #
-# An automatic estimate exists as well and is kept in the code, but it is NOT used for the join for now:
-# `plcData.estimate_plc_offset_error` aligns belt stop/start seen in the profiles (they freeze while the belt
-# stands still) with the logged belt speed. Every processed run logs its own estimate next to the value used,
-# and `python profileProcessing.py --estimate-offset <keys>` estimates from scratch. Its results:
-#   2026-05-28: 562.2 s  (median of Exp1 561.7 s and Exp2 562.7 s; Exp3 has no belt stop)
-#   2026-09-30: 659.0 s  (median of 12 runs, 9 of them within 0.1 s)
-# So it sits about 2 s BELOW the hand value in May and about 2 s ABOVE it in September. The reason is not
-# understood: a fixed machine delay (e.g. the belt halting slightly after the logged stop) would shift both
-# days the same way, so it cannot explain both. Until that is resolved the hand measurements are the default.
-# To switch a day to the estimate, replace its value here and reprocess that day's runs.
+# The belt-stop estimate is kept in the code — `plcData.estimate_plc_offset_error`; every processed run logs
+# its own estimate next to the value used, and `python profileProcessing.py --estimate-offset <keys>`
+# estimates from scratch — but it is for information only and never changes the join. It reproduces
+# September's 659.0 s (median of 12 runs) and gives 562.2 s for May (Exp1 561.7 s, Exp2 562.7 s; Exp3 has no
+# belt stop): under May's 564 s the profiles freeze about 2.1 s AFTER the logged stop, in both runs. Check (2)
+# says 564 s is right there (562.2 s would need 0.54-0.64 m), so in May the belt apparently kept moving for
+# ~2 s after the logged stop — which is why the belt-stop estimate is not used on its own.
+# To change a day's offset, replace its value here and reprocess that day's runs.
 PLC_OFFSET_S_BY_DAY: dict[str, float] = {
     "2026-05-28": 564.0,
-    "2026-09-30": 657.0,
+    "2026-09-30": 659.0,
 }
 
 
@@ -67,7 +73,7 @@ class Experiment:
 
     @property
     def plc_offset_s(self) -> float:
-        """PLC-minus-PC clock offset (s) of this run's day — the hand measurement (see `PLC_OFFSET_S_BY_DAY`)."""
+        """PLC-minus-PC clock offset (s) of this run's day (see `PLC_OFFSET_S_BY_DAY`)."""
         return PLC_OFFSET_S_BY_DAY[self.day]
 
 

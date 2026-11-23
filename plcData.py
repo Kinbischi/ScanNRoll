@@ -39,10 +39,22 @@ PLC_COLUMNS: tuple[str, ...] = (
 # Derived PLC channels: computed from the raw log columns, not parsed from the CSV. Each is a
 # `profileData` @property (e.g. `pipePressureDifference = pressurePipeStart - pressurePipeEnd`), so it
 # needs no cache slot. `PLC_COLUMNS` alone drives CSV parsing; `ALL_PLC_COLUMNS` is the channel set the
-# plots offer (raw + derived) — use it in FEATURE_DISPLAY, the selector grouping, and the plot cells.
+# plots offer (raw + deposition + derived) — use it in FEATURE_DISPLAY, the selector grouping, and the
+# plot cells.
 DERIVED_PLC_COLUMNS: tuple[str, ...] = (
     "pipePressureDifference", "flowVelocity", "conveyorExtrusionVelocityDifference")
-ALL_PLC_COLUMNS: tuple[str, ...] = PLC_COLUMNS + DERIVED_PLC_COLUMNS
+
+# Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
+# time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` (stored on each profile by the join)
+# and `isSpeedTransition` (a 0/1 `profileData` property: scan-time speed != deposition speed), listed right
+# after `rollerbandSpeed`. `depositionPumpFlow` is stored too, for the per-speed statistics only.
+DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "isSpeedTransition")
+SPEED_CHANNEL = "rollerbandSpeed"   # belt speed (m/s): integrated to belt travel; also marks belt stop / start
+PUMP_CHANNEL = "mortarPumpFlow"     # mortar pump flow (L/min)
+NOZZLE_TO_SENSOR_DISTANCE_M = 0.5   # belt travel (m) from the nozzle to the sensor's laser line — one value for all runs
+_after_speed = PLC_COLUMNS.index(SPEED_CHANNEL) + 1
+ALL_PLC_COLUMNS: tuple[str, ...] = (
+    PLC_COLUMNS[:_after_speed] + DEPOSITION_COLUMNS + PLC_COLUMNS[_after_speed:] + DERIVED_PLC_COLUMNS)
 
 # Windows FILETIME counts 100 ns ticks since 1601-01-01 UTC; convert to Unix seconds by
 # dividing by the ticks-per-second and shifting the epoch by the 1601->1970 gap.
@@ -64,7 +76,6 @@ OFFSET_MIN_COVERAGE = 0.6       # a candidate shift must keep at least this shar
 OFFSET_COARSE_STEP_S = 0.25     # scan step of the candidate shifts (s)
 OFFSET_FINE_STEP_S = 0.02       # refinement step around the best coarse shift (s)
 OFFSET_FINE_HALFWIDTH_S = 1.0   # refinement range around the best coarse shift (+/- s)
-SPEED_CHANNEL = "rollerbandSpeed"  # the PLC channel whose zero / non-zero state marks belt stop / start
 
 
 def filetime_to_unix(filetime: "int | np.ndarray") -> "float | np.ndarray":
@@ -147,7 +158,37 @@ def _nearest_index(times: np.ndarray, t: float) -> int:
     return j - 1 if (t - times[j - 1]) <= (times[j] - t) else j
 
 
-def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog) -> list[profileData]:
+def deposition_sample_indices(plc: PlcLog, scan_times: np.ndarray, distance_m: float) -> np.ndarray:
+    """For each scan time, the index of the PLC sample in force when the scanned cross-section was DEPOSITED.
+
+    The sensor's laser line is `distance_m` of belt travel downstream of the nozzle, so the material scanned
+    at time t left the nozzle when the belt was `distance_m` further back. The belt position is the logged
+    belt speed integrated over the log (each sample's speed held until the next sample); the deposition
+    moment is when the belt passed the position `distance_m` before its position at t. That makes the delay
+    depend on the speed driven in between (long at low speed, short at high speed) and handles speed changes
+    and stops along the way.
+
+    Args:
+        plc: the PLC log (times on the profile clock).
+        scan_times: profile scan times (s, same clock), inside the log's time span.
+        distance_m: belt travel from the nozzle to the laser line (m).
+
+    Returns:
+        Integer index into the log per scan time; -1 where the cross-section was deposited before the log
+        began (the log does not reach back far enough).
+    """
+    speed = plc.channels[SPEED_CHANNEL]
+    travel = np.concatenate([[0.0], np.cumsum(speed[:-1] * np.diff(plc.time))])  # belt position (m) at each sample
+    at_scan = np.clip(np.searchsorted(plc.time, scan_times, side="right") - 1, 0, len(plc) - 1)
+    deposited_at = travel[at_scan] + speed[at_scan] * (scan_times - plc.time[at_scan]) - distance_m
+    # first sample by which the belt had reached that position; the sample before it was in force meanwhile
+    index = np.maximum(np.searchsorted(travel, deposited_at, side="left") - 1, 0)
+    index[deposited_at < 0.0] = -1
+    return index
+
+
+def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
+                         nozzle_to_sensor_m: float = NOZZLE_TO_SENSOR_DISTANCE_M) -> list[profileData]:
     """Attach the nearest-in-time PLC sample to each profile; drop profiles outside the overlap.
 
     Restricts to the mutual time overlap of the two streams (either may start first / stop
@@ -157,6 +198,11 @@ def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog) -> list[profi
     dropped. Profiles must already carry ``arrivalTime`` (mapped from the raw sensor
     ``arrival_time`` in `load_profiles`); any without it is dropped. Returns the kept profiles
     (a contiguous slice when ``arrivalTime`` is monotonic, as it is for a single capture).
+
+    Besides that machine state at SCAN time, each kept profile gets the state at the moment its
+    cross-section was DEPOSITED, `nozzle_to_sensor_m` of belt travel earlier (see
+    `deposition_sample_indices`): ``depositionSpeed`` (belt speed, m/s) and ``depositionPumpFlow`` (mortar
+    pump flow, L/min). Both stay None where the log does not reach back that far.
     """
     if len(plc) == 0:
         raise ValueError("PLC log is empty")
@@ -174,8 +220,16 @@ def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog) -> list[profi
             setattr(p, name, float(plc.channels[name][j]))
         kept.append(p)
 
-    logger.info("Joined PLC to profiles: kept %d, dropped %d outside overlap",
-                len(kept), len(profiles) - len(kept))
+    # machine state when each kept cross-section left the nozzle (the belt carried it to the sensor since)
+    scan_times = np.array([float(p.arrivalTime) for p in kept])
+    deposited = deposition_sample_indices(plc, scan_times, nozzle_to_sensor_m)
+    speed, pump = plc.channels[SPEED_CHANNEL], plc.channels[PUMP_CHANNEL]
+    for p, i in zip(kept, deposited):
+        p.depositionSpeed = float(speed[i]) if i >= 0 else None
+        p.depositionPumpFlow = float(pump[i]) if i >= 0 else None
+
+    logger.info("Joined PLC to profiles: kept %d, dropped %d outside overlap; %d deposited before the log began",
+                len(kept), len(profiles) - len(kept), int(np.sum(deposited < 0)))
     return kept
 
 
