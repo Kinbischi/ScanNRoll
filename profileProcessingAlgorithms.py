@@ -233,6 +233,20 @@ def _field_values(profiles: list[profileData], field: str) -> np.ndarray:
     return np.array([getattr(p, field) if getattr(p, field) is not None else np.nan for p in profiles], float)
 
 
+def capture_ids(profiles: list[profileData]) -> np.ndarray:
+    """Per-profile index of the capture (run) the profile belongs to, when several runs are held in one list.
+
+    0 for the first capture, one more each time the `experiment` tag changes from one profile to the next
+    (so each run's profiles must sit together, in capture order). A list without tags is one capture (all 0).
+    Whatever is measured ALONG the profile sequence — belt advance, segments and gaps, speed plateaus — must
+    not reach across such a change: the next run is another print, recorded at another time.
+    """
+    ids = np.zeros(len(profiles), dtype=int)
+    for i in range(1, len(profiles)):
+        ids[i] = ids[i - 1] + (profiles[i].experiment != profiles[i - 1].experiment)
+    return ids
+
+
 def printing_mask(profiles: list[profileData], idle_speed: float = IDLE_SPEED) -> np.ndarray:
     """Per-profile bool: True where the profile shows regularly printed material.
 
@@ -319,11 +333,20 @@ def channel_levels(profiles: list[profileData], channel: str) -> np.ndarray:
     a transient (a ramp step, a blip) or where unknown.
 
     A channel read at scan time is judged on the profile sequence (`plateau_levels` over `profile_times`);
-    `depositionSpeed` on the belt-speed log around the deposition moment (`deposition_levels`).
+    `depositionSpeed` on the belt-speed log around the deposition moment (`deposition_levels`). In a list
+    holding several runs (`capture_ids`) each run is judged on its own, so a plateau never continues from
+    the end of one run into the start of the next.
     """
-    if channel == DEPOSITION_SPEED:
-        return deposition_levels(profiles)
-    return plateau_levels(_field_values(profiles, channel), profile_times(profiles))
+    levels = np.full(len(profiles), np.nan)
+    ids = capture_ids(profiles)
+    for capture in np.unique(ids):
+        index = np.flatnonzero(ids == capture)
+        run = [profiles[int(i)] for i in index]
+        if channel == DEPOSITION_SPEED:
+            levels[index] = deposition_levels(run)
+        else:
+            levels[index] = plateau_levels(_field_values(run, channel), profile_times(run))
+    return levels
 
 
 def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
@@ -334,7 +357,8 @@ def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
     or a non-monotonic step yields 0 advance for that profile. If neither a time base nor
     `rollerbandSpeed` is available at all (e.g. raw profiles without the PLC join), returns a uniform
     `UNIFORM_PROFILE_DISTANCE` spacing (the pre-physical behaviour). Used by the 3D layout
-    (profile3Dplotting) and by measure_filament_volume.
+    (profile3Dplotting) and by measure_filament_volume. In a list holding several runs (`capture_ids`) the
+    first profile of each run gets 0 as well — the time between two runs is not belt travel.
     """
     n = len(profiles)
     if n == 0:
@@ -350,6 +374,7 @@ def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
     dist[1:] = speed_mid * dt * METERS_TO_PROFILE_UNITS
     dist[~np.isfinite(dist)] = 0.0             # missing speed/time on a profile -> no advance
     dist[dist < 0.0] = 0.0                     # guard non-monotonic time
+    dist[1:][np.diff(capture_ids(profiles)) != 0] = 0.0  # first profile of a further run: no advance from the run before
     return dist
 
 def measure_filament_volume(profiles: list[profileData]) -> None:
@@ -385,12 +410,19 @@ def measure_filament_volume(profiles: list[profileData]) -> None:
             profiles[i].sliceVolume = float(s)
             profiles[i].segmentVolume = total
 
-def _contiguous_runs(mask: np.ndarray) -> list[np.ndarray]:
-    """List of index arrays, one per maximal run of consecutive True values in `mask`."""
+def _contiguous_runs(mask: np.ndarray, group: "np.ndarray | None" = None) -> list[np.ndarray]:
+    """List of index arrays, one per maximal run of consecutive True values in `mask`.
+
+    `group` (optional, one value per element — e.g. `capture_ids`) also ends a run wherever it changes, so
+    that a run never continues from one capture into the next.
+    """
     idx = np.flatnonzero(mask)
     if idx.size == 0:
         return []
-    return np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1)
+    new_run = np.diff(idx) > 1
+    if group is not None:
+        new_run |= np.diff(np.asarray(group)[idx]) != 0
+    return np.split(idx, np.flatnonzero(new_run) + 1)
 
 def _is_segment(p: profileData) -> bool:
     """Per-profile 'part of a filament segment' (the cleaned `isSegment` flag, set by clean_flat_runs)."""

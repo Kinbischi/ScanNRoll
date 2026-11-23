@@ -6,6 +6,7 @@ same constants; nothing here changes a computational rule.
 
 - `ACTIVE` is the run the entry points use by default: `python profileProcessing.py` processes it and the
   `dataAnalysis` cells plot it. Edit it to switch runs (the workbench re-reads it on every `load()`).
+- `ACTIVE_RUNS` names several runs for the 2D analysis cells to load together (empty = just `ACTIVE`).
 - `python profileProcessing.py <key> [<key> ...]` processes any registered run(s) regardless of `ACTIVE`.
 - Each run's processed cache sits next to its raw file (`<raw>_processed.h5`).
 """
@@ -58,7 +59,7 @@ class Experiment:
     water_clay: float             # water / clay mass ratio of the mix
     vma_pct: float                # viscosity-modifying admixture, % (premixed — not visible in the PLC log)
     source_ip: str | None = None  # sensor to read from a multi-sensor capture; None = single-sensor file (all profiles)
-    use: bool = True              # include in the default multi-run loads (False = registered but set aside)
+    use: bool = True              # False = registered but set aside (see `note`); loading it together with other runs warns
     note: str = ""                # remarks from the experiment description
 
     @property
@@ -129,6 +130,14 @@ if len(EXPERIMENTS) != len(_RUNS):
 
 # The run the entry points use when no key is given. Edit to switch runs.
 ACTIVE = "Exp1Good" #"MayExp1"
+
+# The runs the 2D analysis cells load TOGETHER, as one pooled data set (`dataAnalysisSetup.load_runs`).
+# Empty = just the ACTIVE run, i.e. every cell shows that one run. Only pool runs of the same material for
+# now — the plots do not yet tell materials apart.
+ACTIVE_RUNS: tuple[str, ...] = ()
+# ACTIVE_RUNS = ("Exp1Ok", "Exp1Good")                           # W/C 1.375, VMA 0 %
+# ACTIVE_RUNS = ("Exp2Good1", "Exp2Good2")                       # W/C 1.375, VMA 0.5 %
+# ACTIVE_RUNS = ("Exp3Good1", "Exp3Good2", "Exp3Good3Inverse")   # W/C 1.375, VMA 1 %
 
 
 def get_experiment(key: str | None = None) -> Experiment:

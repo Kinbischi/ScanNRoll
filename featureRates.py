@@ -38,7 +38,7 @@ from matplotlib.widgets import RadioButtons
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     DEPOSITION_SPEED, IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask,
-    channel_levels, printing_mask, profile_advance_distances,
+    capture_ids, channel_levels, printing_mask, profile_advance_distances,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ class _RateContext:
         self.speed_field = speed_field
         self.dist = profile_advance_distances(profiles)          # inter-profile advance (profile units; scan-time speed)
         self.seg = _segment_mask(profiles)                       # cleaned isSegment membership
+        self.capture = capture_ids(profiles)                     # which run each profile is from (several runs in one list)
         self.neck = np.array([p.segmentNeck if p.segmentNeck is not None else 0.0 for p in profiles], float)
         self.ruptures = [p.segmentRuptures for p in profiles]    # per-profile broadcast rupture flag (0/1/None)
         self.printing = printing_mask(profiles, idle_speed)      # belt moving at the scan, pump on at the deposition
@@ -94,7 +95,7 @@ def _neck_rate(ctx: _RateContext) -> "dict[float, tuple[float, int]]":
     """Necks per metre of filament: `segmentNeck` spans (by their median speed) / filament length per speed."""
     fil = ctx.length_m(ctx.seg)
     count = {lv: 0 for lv in ctx.levels}
-    for span in _contiguous_runs(ctx.neck == 1.0):
+    for span in _contiguous_runs(ctx.neck == 1.0, ctx.capture):
         lv = ctx.run_level(span)
         if lv in count:
             count[lv] += 1
@@ -105,7 +106,7 @@ def _break_rate(ctx: _RateContext) -> "dict[float, tuple[float, int]]":
     """Bead breaks per metre: defect (pure-floor gap) runs by median speed / total print length per speed."""
     tot = ctx.length_m()
     count = {lv: 0 for lv in ctx.levels}
-    for run in _contiguous_runs(~ctx.seg):
+    for run in _contiguous_runs(~ctx.seg, ctx.capture):
         lv = ctx.run_level(run)
         if lv in count:
             count[lv] += 1
@@ -116,7 +117,7 @@ def _rupture_fraction(ctx: _RateContext) -> "dict[float, tuple[float, int]]":
     """Fraction of segments that ended in a rupture (segmentRuptures == 1 / segments with a flag), per speed."""
     rupt = {lv: 0 for lv in ctx.levels}
     total = {lv: 0 for lv in ctx.levels}
-    for run in _contiguous_runs(ctx.seg):
+    for run in _contiguous_runs(ctx.seg, ctx.capture):
         lv = ctx.run_level(run)
         if lv not in total:
             continue

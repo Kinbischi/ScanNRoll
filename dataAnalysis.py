@@ -53,31 +53,31 @@ compare_features(processed, features=DEFAULT_FEATURES + ALL_PLC_COLUMNS,
 
 # %% 2D feature-vs-PLC (stepwise) — box/violin per level; toggle features, pick channel, median/mean   (needs a GUI backend)
 # Belt speed on x: depositionSpeed = when the bead was laid down (default); rollerbandSpeed = while it was scanned (to compare).
-from dataAnalysisSetup import PLC_FEATURES, load, plot_feature_plc_trends
-raw, processed = load()
+from dataAnalysisSetup import PLC_FEATURES, load_runs, plot_feature_plc_trends
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS as one pooled list (empty = just the ACTIVE run)
 plot_feature_plc_trends(processed, kind="stepwise", features=PLC_FEATURES,
                         initial_feature="widthFlank", initial_channel="depositionSpeed", profile_step=5)
 
 
 # %% 2D feature-vs-PLC (continuous) — hexbin density + trend; ANY subject on either axis   (needs a GUI backend)
 # Shared pool of all features + every PLC channel, grouped by category: x = pick one, y = toggle several.
-from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, load, plot_feature_plc_trends
-raw, processed = load()
+from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, load_runs, plot_feature_plc_trends
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS as one pooled list (empty = just the ACTIVE run)
 plot_feature_plc_trends(processed, kind="continuous", features=DEFAULT_FEATURES, channels=ALL_PLC_COLUMNS,
                         initial_feature="widthFlank", initial_channel="pressurePrintHead", profile_step=5)
 
 
 # %% 2D per-speed rates — ONE pooled bar per belt speed (necks/m, breaks/m, rupture fraction); radios: metric, speed at deposition / scan   (needs a GUI backend)
 # Distance-normalised & unfiltered, so sparse events + continuous filaments count (unlike the stepwise plot). neckRate needs a reprocess.
-from dataAnalysisSetup import load, plot_feature_rates
-raw, processed = load()
+from dataAnalysisSetup import load_runs, plot_feature_rates
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS as one pooled list (empty = just the ACTIVE run)
 plot_feature_rates(processed, initial="neckRate")
 
 
 # %% 2D per-segment proportionality — one point per segment; build x/y each as a product of feature^power terms, fit y=k·x + log-log exponent
 # Default tests: depositionSpeed · segmentCriticalWidth  vs  segmentCriticalArea²  (change the term radios for any other relation)
-from dataAnalysisSetup import load, plot_feature_proportion
-raw, processed = load()
+from dataAnalysisSetup import load_runs, plot_feature_proportion
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS as one pooled list (empty = just the ACTIVE run)
 plot_feature_proportion(processed, x_terms=(("segmentCriticalArea", 2.0),),
                         y_terms=(("depositionSpeed", 1.0), ("segmentCriticalWidth", 1.0)))
 

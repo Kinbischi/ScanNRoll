@@ -38,7 +38,7 @@ from scipy.stats import spearmanr
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
-    IDLE_SPEED, _contiguous_runs, _segment_mask, channel_levels, printing_mask,
+    IDLE_SPEED, _contiguous_runs, _segment_mask, capture_ids, channel_levels, printing_mask,
 )
 from profilePointsClass import profileData
 
@@ -189,12 +189,13 @@ class FeaturePlcPlot:
         matches the plot.
         """
         seg = _segment_mask(profiles)  # cleaned isSegment — segments vs defect gaps
+        capture = capture_ids(profiles)  # several runs in one list: a segment / gap ends where its run ends
         self._full_chan = {c: _feature_values(profiles, c) for c in channels}
         self._full_printing = printing
         self._runs = {"segment": [], "defect": []}
         for kind_key, mask, feats in (("segment", seg, SEGMENT_FEATURES), ("defect", ~seg, DEFECT_FEATURES)):
             length_field = "segmentLength" if kind_key == "segment" else "defectLength"
-            for idx in _contiguous_runs(mask):
+            for idx in _contiguous_runs(mask, capture):
                 head = profiles[int(idx[0])]
                 length_raw = getattr(head, length_field)
                 if length_raw is None:  # need the run length for the filters; skip runs without it

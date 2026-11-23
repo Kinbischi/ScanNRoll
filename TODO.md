@@ -24,9 +24,19 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
 
 Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading the new captures (centre
 sensor selection, PLC columns by name, PLC clock-offset estimate), the shared speed-level definition
-(`plateau_levels`), and the deposition speed (stored per profile; the per-speed plots group by it and use
-printing profiles only). Next: loading several runs together, the heat-map run switch, and "compare by
-material / run" in the 2D plots. Open items found along the way:
+(`plateau_levels`), the deposition speed (stored per profile; the per-speed plots group by it and use
+printing profiles only), and loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D
+analysis plots pool them). Next: the heat-map run switch, and "compare by material / run" in the 2D
+plots. Open items found along the way:
+
+- [ ] **Pooled 2D plots do not tell runs or materials apart yet.** `load_runs` hands the plots one list
+      and they pool everything in it, so `ACTIVE_RUNS` should hold runs of one material until the
+      "compare by material / run" switch exists. The feature-vs-time plot and the heat map still take one
+      run (`load()`); they get a run selector / run switch in the next steps.
+- [ ] **A values-only run still costs ~90 MB of RAM** (seven runs: 0.6 GB, 8.5 s), because every profile
+      is a Python object with ~60 attributes. Fine for the seven runs; if all 16 registered runs are ever
+      loaded at once, a table-shaped (one array per field) representation for the 2D plots would be the
+      next step.
 
 - [ ] **`exportSegmentAreas.py` has its own speed grouping** (median scan-time speed per segment, rounded
       to 2 decimals, idle not excluded). Move it to the deposition speed + `channel_levels` +

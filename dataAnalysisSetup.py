@@ -3,9 +3,10 @@ cached data loader — so every `dataAnalysis` cell can be run first in a fresh 
 
 Each cell starts with `from dataAnalysisSetup import load, ...` + `raw, processed = load()`. Importing this
 module (once per kernel) sets the PyVista + matplotlib (Qt) display config; `load()` reads the processed
-cache and reconstructs raw ("before") once and caches it, so repeated cell runs are instant. This is NOT a
-processing module — it only wires up the workbench (no `process_profiles` here); the cache is built by
-`profileProcessing.py`.
+cache and reconstructs raw ("before") once and caches it, so repeated cell runs are instant. The 2D analysis
+cells use `processed = load_runs()` instead: one or several runs as ONE list (`datasetConfig.ACTIVE_RUNS`),
+without the point data. This is NOT a processing module — it only wires up the workbench (no
+`process_profiles` here); the cache is built by `profileProcessing.py`.
 """
 import importlib
 import logging
@@ -69,6 +70,24 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
                     "segmentShapeStatus", "segmentSection")
 
 _cache: dict = {}  # in-process cache of ONE loaded run (so repeated cell runs don't reload); keyed by "key"
+_run_cache: dict = {}  # the runs of the latest `load_runs` call: (run key, with points?) -> its profile list
+
+
+def _read_run(exp: datasetConfig.Experiment, scalars_only: bool = False) -> "tuple[list, dict]":
+    """Read one run's processed cache and tag every profile with its run key + material (`experiment`,
+    `material`). Returns (profiles, the cache's file attributes). Fails with the command to build the cache
+    if it does not exist yet; warns if the cache was built from another raw file than the registry lists."""
+    if not os.path.exists(exp.processed_file):
+        raise FileNotFoundError(f"Run {exp.key} has no processed cache yet ({exp.processed_file}); "
+                                f"build it with `python profileProcessing.py {exp.key}`")
+    profiles = load_profiles(exp.processed_file, scalars_only=scalars_only)   # levelled columnar cache
+    attrs = read_file_attrs(exp.processed_file)
+    if attrs.get("source_file") != exp.raw_file:
+        logger.warning("Cache %s was built from %r, but the registry lists %r for run %s — reprocess it",
+                       exp.processed_file, attrs.get("source_file"), exp.raw_file, exp.key)
+    for p in profiles:
+        p.experiment, p.material = exp.key, exp.material
+    return profiles, attrs
 
 
 def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
@@ -85,14 +104,7 @@ def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
         importlib.reload(datasetConfig)  # pick up an edited ACTIVE / registry without restarting the kernel
     exp = datasetConfig.get_experiment(key)
     if force or _cache.get("key") != exp.key:
-        if not os.path.exists(exp.processed_file):
-            raise FileNotFoundError(f"Run {exp.key} has no processed cache yet ({exp.processed_file}); "
-                                    f"build it with `python profileProcessing.py {exp.key}`")
-        processed = load_profiles(exp.processed_file)            # levelled columnar cache
-        attrs = read_file_attrs(exp.processed_file)
-        if attrs.get("source_file") != exp.raw_file:
-            logger.warning("Cache %s was built from %r, but the registry lists %r for run %s — reprocess it",
-                           exp.processed_file, attrs.get("source_file"), exp.raw_file, exp.key)
+        processed, attrs = _read_run(exp)
         raw = unlevel_profiles(processed, float(attrs["level_angle"]), float(attrs["level_offset"]))  # "before"
         print(f"Run {exp.key} ({exp.material}): {len(raw)} raw (reconstructed) / {len(processed)} processed profiles")
         _cache.clear()
@@ -100,9 +112,60 @@ def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
     return _cache["raw"], _cache["processed"]
 
 
+def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = False,
+              force: bool = False) -> list:
+    """Load one or several runs as ONE list of processed profiles, for the 2D analysis cells.
+
+    The runs follow each other in the order given; every profile carries its run key and material
+    (`experiment`, `material`), and whatever is measured along the profile sequence stops at the change from
+    one run to the next (`profileProcessingAlgorithms.capture_ids`). So the list can be handed to any 2D
+    plot like a single run, and the plot pools the runs.
+
+    Args:
+        keys: run keys from `datasetConfig.EXPERIMENTS`. Default: `datasetConfig.ACTIVE_RUNS`, or just the
+            `ACTIVE` run when that is empty — both re-read from the file on every call, so switching is:
+            edit the line, re-run the cell (no kernel restart).
+        points: also load the cross-section points (`x` / `z` / `floorMask`). Off by default — the 2D plots
+            read only the per-profile values, which loads several times faster in a fraction of the memory.
+        force: re-read the caches from disk (e.g. after reprocessing).
+
+    The runs of the latest call stay cached in-process, so re-running a cell is instant; runs no longer
+    asked for are dropped.
+    """
+    if keys is None:
+        importlib.reload(datasetConfig)  # pick up an edited ACTIVE_RUNS / ACTIVE without restarting the kernel
+        keys = datasetConfig.ACTIVE_RUNS or (datasetConfig.ACTIVE,)
+    keys = tuple(keys)
+    if not keys:
+        raise ValueError("no run keys given")
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"a run is listed twice: {keys}")
+
+    kept: dict = {}
+    pooled: list = []
+    for key in keys:
+        exp = datasetConfig.get_experiment(key)
+        if not exp.use and len(keys) > 1:
+            logger.warning("Run %s is marked as set aside in the registry (%s) but is loaded together with "
+                           "other runs", exp.key, exp.note or "no note")
+        # a run already held WITH its points serves a values-only request too
+        slot = (exp.key, True) if (exp.key, True) in _run_cache and not force else (exp.key, points)
+        if force or slot not in _run_cache:
+            _run_cache[slot], _ = _read_run(exp, scalars_only=not points)
+        kept[slot] = _run_cache[slot]
+        pooled.extend(kept[slot])
+    _run_cache.clear()
+    _run_cache.update(kept)
+    materials = list(dict.fromkeys(datasetConfig.get_experiment(key).material for key in keys))
+    what = f"Run {keys[0]}" if len(keys) == 1 else f"{len(keys)} runs pooled ({' + '.join(keys)})"
+    print(f"{what}: {len(pooled)} processed profiles, {'with points' if points else 'values only'}; "
+          f"material: {' | '.join(materials)}")
+    return pooled
+
+
 # Public workbench surface: what the dataAnalysis cells import from here (data loader + the plot entry points,
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
-__all__ = ["load", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
+__all__ = ["load", "load_runs", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
            "plot_feature_proportion", "plot_feature_rates", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES",
            "PROPORTION_SUBJECTS", "RATE_METRICS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",

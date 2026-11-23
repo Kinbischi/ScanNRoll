@@ -34,7 +34,7 @@ from matplotlib.widgets import RadioButtons
 from featureComparison import _feature_values  # shared per-profile physical-value helper
 from profile3Dplotting import FEATURE_DISPLAY
 from profileProcessingAlgorithms import (  # printing profiles = the ones the per-segment medians are taken over
-    DEPOSITION_SPEED, IDLE_SPEED, _contiguous_runs, _segment_mask, printing_mask,
+    DEPOSITION_SPEED, IDLE_SPEED, _contiguous_runs, _segment_mask, capture_ids, printing_mask,
 )
 from profilePointsClass import profileData
 
@@ -149,7 +149,7 @@ class FeatureProportionPlot:
         length_factor = FEATURE_DISPLAY["segmentLength"][1]
         table: dict[str, list[float]] = {s: [] for s in self._subjects}
         speed_col: list[float] = []
-        for idx in _contiguous_runs(seg):
+        for idx in _contiguous_runs(seg, capture_ids(profiles)):  # a segment ends where its run ends
             head = profiles[int(idx[0])]
             if head.segmentLength is not None and float(head.segmentLength) * length_factor > max_run_length_mm:
                 continue  # continuous filament / over-long run — not a discrete segment

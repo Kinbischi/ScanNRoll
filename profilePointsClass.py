@@ -92,6 +92,12 @@ class profileData:
     depositionSpeed: Optional[float] = None      # belt speed (m/s) at that moment
     depositionPumpFlow: Optional[float] = None   # mortar pump flow (L/min) at that moment
 
+    # --- Which run this profile belongs to: tags set when a run is loaded for analysis, NOT stored in the cache ---
+    # They let several runs be handled as one list: a change of `experiment` from one profile to the next
+    # marks where one capture ends and the next begins (profileProcessingAlgorithms.capture_ids).
+    experiment: Optional[str] = None   # run key in datasetConfig.EXPERIMENTS (e.g. "Exp1Good")
+    material: Optional[str] = None     # material label shared by the runs of one mix (e.g. "W/C 1.375, VMA 0 %")
+
     @property
     def isSpeedTransition(self) -> Optional[bool]:
         """True where the belt speed at scan time differs from the speed this cross-section was deposited

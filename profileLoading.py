@@ -11,6 +11,10 @@ from profileProcessingAlgorithms import FLATNESS_RMS_THRESHOLD  # explicit: used
 _POINT_ARRAY_FIELDS = ("x", "z", "floorMask")
 # Fixed-length-2 index-pair fields, stored as `[N, 2]` int with -1 = absent (None).
 _INDEX_PAIR_FIELDS = ("widthFlankIdx", "widthOuterIdx")
+# Run tags: set when a run is loaded for analysis (which run / material a profile belongs to), never stored —
+# a cache holds one run, and its file attributes say which.
+_RUN_TAG_FIELDS = ("experiment", "material")
+_NO_POINTS = np.empty(0)  # x / z of a profile loaded with `scalars_only` (one shared, empty array)
 
 
 def _gzip(arr: np.ndarray) -> "str | None":
@@ -41,8 +45,8 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
         raise ValueError("columnar layout requires floorMask on every profile "
                          "(run categorize_floor_points); a None floorMask needs the legacy layout")
 
-    # scalar fields = every persisted field that isn't a point array, index pair, or the name
-    handled = set(_POINT_ARRAY_FIELDS) | set(_INDEX_PAIR_FIELDS) | {"name"}
+    # scalar fields = every persisted field that isn't a point array, index pair, run tag, or the name
+    handled = set(_POINT_ARRAY_FIELDS) | set(_INDEX_PAIR_FIELDS) | set(_RUN_TAG_FIELDS) | {"name"}
     scalar_fields: list[str] = []
     for fld in fields(profileData):
         if fld.name in handled:
@@ -140,7 +144,7 @@ def read_file_attrs(fileName: str) -> dict:
 
 
 def load_profiles(fileName: str, start: int = 0, end: int | None = None,
-                  source_ip: "str | None" = None) -> list[profileData]:
+                  source_ip: "str | None" = None, scalars_only: bool = False) -> list[profileData]:
     """Load profileData objects from an HDF5 file into a list.
 
     Reads two kinds of file, routed by their file-level attributes:
@@ -158,32 +162,45 @@ def load_profiles(fileName: str, start: int = 0, end: int | None = None,
     `source_ip` (raw files only) selects one sensor of a multi-sensor capture: only profiles with that
     `source_ip` attribute are loaded, and [start:end) then indexes that sensor's own sequence. The default
     None loads every profile, as for a single-sensor capture. Ignored for a processed cache.
+
+    `scalars_only` (processed cache only) skips the point data: every profile gets its scalar fields
+    (features, times, PLC channels) but empty `x` / `z` and no `floorMask` / width indices. That is all the
+    2D analysis plots read, and it loads several times faster in a fraction of the memory — meant for
+    holding several runs at once. Not for anything that draws or re-measures the cross-sections.
     """
     with h5py.File(fileName, "r") as f:
         if f.attrs.get("layout") == "columnar":
             known = {fld.name for fld in fields(profileData)}
-            profiles = _load_columnar(f, start, end, known)
+            profiles = _load_columnar(f, start, end, known, scalars_only)
         elif f.attrs.get("kind") == "processed":
             raise ValueError(
                 f"{fileName} is an old per-group processed cache; reprocess it to the columnar "
                 "layout with `python profileProcessing.py` (the legacy processed-cache reader "
                 "was removed).")
+        elif scalars_only:
+            raise ValueError(f"scalars_only needs a processed cache, but {fileName} is a raw acquisition file")
         else:
             profiles = _load_raw(f, start, end, source_ip)
     print(f"Loaded {len(profiles)} profiles from {fileName}")
     return profiles
 
 
-def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str]) -> list[profileData]:
+def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str],
+                   scalars_only: bool = False) -> list[profileData]:
     """Load the columnar-table layout: bulk-read the `[start:end]` slice of every `[N, ...]` array,
-    then rebuild each profileData from row `i` (sliced to its stored length)."""
+    then rebuild each profileData from row `i` (sliced to its stored length). With `scalars_only` the
+    point matrices and index pairs are not read at all (see `load_profiles`)."""
     points = cast("h5py.Group", f["points"])
     sl = slice(start, end)
-    x_mat = cast("h5py.Dataset", points["x"])[sl]
-    z_mat = cast("h5py.Dataset", points["z"])[sl]
-    fmask = cast("h5py.Dataset", points["floorMask"])[sl]
     lengths = cast("h5py.Dataset", points["lengths"])[sl]
-    pairs = {name: cast("h5py.Dataset", points[name])[sl] for name in _INDEX_PAIR_FIELDS}
+    if scalars_only:
+        x_mat = z_mat = fmask = None
+        pairs = {}
+    else:
+        x_mat = cast("h5py.Dataset", points["x"])[sl]
+        z_mat = cast("h5py.Dataset", points["z"])[sl]
+        fmask = cast("h5py.Dataset", points["floorMask"])[sl]
+        pairs = {name: cast("h5py.Dataset", points[name])[sl] for name in _INDEX_PAIR_FIELDS}
     names_col = cast("h5py.Dataset", f["names"])[sl] if "names" in f else None
     scalar_cols: dict[str, np.ndarray] = {}
     if "scalars" in f:
@@ -191,17 +208,18 @@ def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str
         scalar_cols = {key: cast("h5py.Dataset", sg[key])[sl] for key in sg if key in known}
 
     profiles = []
-    for r in range(x_mat.shape[0]):
+    for r in range(lengths.shape[0]):
         li = int(lengths[r])
-        x = np.array(x_mat[r, :li], dtype=float)
-        z = np.array(z_mat[r, :li], dtype=float)
+        x = _NO_POINTS if x_mat is None else np.array(x_mat[r, :li], dtype=float)
+        z = _NO_POINTS if z_mat is None else np.array(z_mat[r, :li], dtype=float)
         if names_col is not None:
             nm = names_col[r]
             name = nm.decode() if isinstance(nm, bytes) else str(nm)
         else:
             name = f"profile_{start + r:06d}"
         prof = profileData(str(name), x, z)
-        prof.floorMask = np.array(fmask[r, :li], dtype=bool) if li > 0 else None
+        if fmask is not None:
+            prof.floorMask = np.array(fmask[r, :li], dtype=bool) if li > 0 else None
         for field_name, mat in pairs.items():
             if int(mat[r, 0]) >= 0:  # -1 = absent (None); real indices are >= 0
                 setattr(prof, field_name, np.array(mat[r], dtype=int))

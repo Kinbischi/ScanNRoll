@@ -55,11 +55,11 @@ Python/
 ├── rawProfileUdpCapturing.py             # ACTIVE  acquisition: multi-sensor UDP → HDF5 (source_ip-tagged; warm-up pre-check)
 ├── rawProfileCheckCapture.py             # TOOL    capture QA: per-sensor NTP sync + dropped-frame completeness (CLI + warm-up)
 ├── rawProfileViewer.py                   # TOOL    standalone raw-capture 3D viewer (belt-speed slider, coloured by sensor)
-├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE + per-day PLC clock offset
+├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE (one run) + ACTIVE_RUNS (runs loaded together) + per-day PLC clock offset
 ├── regressionCheck.py                    # TOOL    (temporary) baseline check of the May Exp1 cache + plot numbers during the multi-material refactor
 ├── profileProcessing.py                  # ACTIVE  process entry point: raw → processed cache
 ├── dataAnalysis.py                       # ACTIVE  plot workbench (# %% cells): cache → 3D plot (raw "before" reconstructed)
-├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (any cell runnable first)
+├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (one run) + load_runs() (several runs as one list) (any cell runnable first)
 ├── profilePointsClass.py                 # ACTIVE  profileData dataclass ONLY (pure data model)
 ├── profileProcessingAlgorithms.py        # ACTIVE  processing algorithms (rotate/level/smooth/width/flatness/runs)
 ├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / startup / rupture)

@@ -8,6 +8,30 @@ This project does not yet use formal version numbers; changes accumulate under
 
 ## [Unreleased]
 
+### Added
+- **Several runs in one list — fifth code step of the multi-material extension (`profilePointsClass.py`,
+  `profileProcessingAlgorithms.py`, `profileLoading.py`, `datasetConfig.py`, `dataAnalysisSetup.py`,
+  `dataAnalysis.py`, `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`).** Runs of the same
+  material can now be looked at together in the 2D analysis plots; a single run behaves exactly as before.
+  - *Loading.* New `dataAnalysisSetup.load_runs(keys=None, points=False)` returns one or several runs as
+    ONE `list[profileData]`, each profile tagged with its run key and material (new `profileData` fields
+    `experiment` / `material`, set from the registry at load time and never stored). Which runs: the new
+    `datasetConfig.ACTIVE_RUNS` (empty = just the `ACTIVE` run). The stepwise, continuous, rates and
+    proportionality cells in `dataAnalysis.py` now start with `processed = load_runs()`; the
+    feature-vs-time, heat-map and 3D preprocessing cells keep `load()` (one run).
+  - *Values-only load.* New `load_profiles(..., scalars_only=True)` reads a processed cache without its
+    point data — all the 2D plots read. The seven W/C 1.375 runs (214,766 profiles) load in 8.5 s and
+    about 0.6 GB; with the points it would be roughly 3 GB (Exp1Good alone: 77 MB against 338 MB).
+  - *Run boundaries.* New `capture_ids` (numbers the runs in a list from the `experiment` tag).
+    `profile_advance_distances` gives no advance across a run change, `_contiguous_runs` takes an
+    optional `group` so a segment / gap / neck ends where its run ends, and `channel_levels` finds speed
+    levels run by run. The three aggregating plots pass the run boundaries on.
+  - *Checked.* Pooling Exp1Ok + Exp1Good: all 492 counts behind the three plots equal the sum of the
+    two single runs; a values-only, tagged load gives the plot numbers of the full load; May Exp1 is
+    identical to the baseline. New `tests/test_pooling.py` (6 tests); 37 tests in total.
+  - *Registry.* `Experiment.use = False` now only marks a run as set aside: `load_runs` warns when such
+    a run is loaded together with others.
+
 ### Changed
 - **The per-speed plots group by the deposition speed and use printing profiles only — fourth code step
   of the multi-material extension, part b (`profileProcessingAlgorithms.py`, `featureRates.py`,
