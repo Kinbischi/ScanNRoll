@@ -9,6 +9,67 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Reading the 2026-09-30 captures — second step of the multi-material extension (`profileLoading.py`,
+  `plcData.py`, `profileProcessing.py`, `tests/`).** The September runs can now be processed; the May runs
+  go through the same code unchanged.
+  - *Sensor selection.* `load_profiles(..., source_ip=)` / `count_profiles(..., source_ip=)` read one sensor
+    of a multi-sensor raw capture by its `source_ip` attribute (the three sensors' profiles are interleaved
+    in the file). `start`/`end`, `START_PROFILE`/`END_PROFILE` and the cache's `raw_start`/`raw_end` then
+    index that sensor's own sequence. Default None = every profile, so single-sensor captures load exactly
+    as before; asking for a sensor that is not in the file raises with the sensors present. The pipeline
+    passes each run's `source_ip` from the registry (the centre sensor for the September runs) and records
+    it on the cache.
+  - *PLC channels by name.* `load_plc_csv` now looks every `PLC_COLUMNS` channel up in the header row
+    instead of reading by position. The September logs have 13 columns in a different order (three new
+    ones, `humidityAmbient` first), which the positional read would have mis-assigned without an error
+    (`rollerbandSpeed` would have received the torque). Additional columns are ignored with an INFO line; a
+    missing channel or missing header raises. `offset_s` is now a required argument and the global
+    `PLC_CLOCK_OFFSET_S` is gone (the offset comes from `datasetConfig.PLC_OFFSET_S_BY_DAY`).
+  - *PLC clock-offset estimate.* New `plcData.estimate_plc_offset_error(profiles, plc, search_s=None)`:
+    while the belt stands still consecutive profiles are identical up to sensor noise (median |dz| <= 1
+    unit vs 3–4 when moving), so belt stop/start is visible in the profiles and in the logged
+    `rollerbandSpeed` without any transport delay; the log is slid against the profiles and the shift with
+    the best agreement of the two moving/standing signals is returned. `python profileProcessing.py
+    --estimate-offset <key> ...` estimates from scratch and logs the median per day without writing
+    anything. On 2026-09-30 it gives a median of 659.05 s over 12 runs (9 within 0.1 s; Exp3Good1 656.0 s,
+    Exp6_2 657.8 s and Exp1Weird are off, Exp2Good2 has no belt stop); on 2026-05-28 it gives 561.7 s
+    (Exp1) and 562.7 s (Exp2; Exp3 has no belt stop), median 562.2 s.
+  - *The hand measurements stay the default (decision of 2026-11-23).* The estimate differs from the
+    hand-measured offsets (657 s and 564 s) by about 2 s, in opposite directions on the two days, and the
+    reason is not understood (a fixed machine delay would shift both days the same way). So every run is
+    joined with its day's hand-measured offset from `datasetConfig.PLC_OFFSET_S_BY_DAY`; the estimator is
+    kept, and `profileProcessing.main` logs each run's estimate next to the offset used, for information
+    only (WARNING only beyond 5 s, i.e. for a real mismatch such as a wrong day entry). Documented in the
+    registry comment and in ARCHITECTURE.md ("PLC clock offset").
+  - *Tests.* First pytest suite: `tests/test_ingest.py` (14 tests on synthetic files — sensor selection,
+    by-name PLC columns incl. the reordered 13-column layout, offset handling, the offset estimate) plus
+    `pytest.ini` (blocks a broken third-party plugin of the Anaconda install that aborts every pytest run).
+  - *Verified.* May Exp1 reprocessed through the new loader/parser is identical to the baseline (cache and
+    plot numbers, `regressionCheck.py`); the new parser returns arrays identical to the old one on all three
+    May logs; May Exp2 and Exp3 process (76,136 and 60,924 profiles). Exp1Good (joined with the
+    hand-measured 657 s): 24,534 centre-sensor profiles read, all inside the PLC log, the six logged speed
+    plateaus 0.07–0.22 m/s, and mean area × belt speed within 98–111 % of the pump flow on every plateau.
+    All seven runs of the first scope (Exp1Ok, Exp1Good, Exp2Good1, Exp2Good2, Exp3Good1, Exp3Good2,
+    Exp3Good3Inverse) process with the unchanged thresholds, and every workbench view (3D preprocessing
+    layers, heat map, the five 2D plots) builds on a September run. What the per-run look found is listed
+    in TODO.md.
+- **Run registry — first step of the multi-material extension (`datasetConfig.py`, `profileProcessing.py`,
+  `dataAnalysisSetup.py`).** `datasetConfig` is now a registry: one frozen `Experiment` entry per run
+  (`EXPERIMENTS`: the three May 2026 runs + the 13 runs of the 2026-09-30 clay/water/VMA campaign) holding only
+  facts about the recording — raw file, PLC log, experiment day, water/clay ratio, VMA %, sensor to read, a
+  `use` flag and a note — with derived `processed_file` / `material` / `plc_offset_s`. The PLC clock offset
+  moved from one global constant to `PLC_OFFSET_S_BY_DAY`, one hand-measured value per experiment day
+  (564 s for 2026-05-28, unchanged; 657 s for 2026-09-30). `ACTIVE` names the default run; `get_experiment(key)` looks one up.
+  `python profileProcessing.py [key ...]` processes the active or the named run(s) and stamps the cache with
+  provenance attributes (`experiment`, `material`, `plc_file`, `plc_offset_s`). The workbench
+  `load(key=None, force=False)` loads any registered run, re-reads `ACTIVE` on every call (switch runs
+  without a kernel restart), keeps one run in memory, and warns when a cache was built from a different raw
+  file than the registry lists. Behaviour-preserving for May Exp1 (cache and plot numbers identical, checked
+  with `regressionCheck.py`).
+- **`regressionCheck.py` (new, temporary tool).** `save` snapshots the May Exp1 processed cache and the
+  headless numbers behind the rates / stepwise / proportionality plots; `compare` checks the current state
+  against it (new datasets / attributes allowed, any change reported). Used after every step of the
+  multi-material refactor.
 - **[Side project / video editing] DigitalTwin clip of the print-path-from-OBJ side project
   (`VideoEditing/DigitalTwin/`, new; see its README).** Separate from the pipeline and the other video folders.
   One continuous 26 s 3D shot built only from `printPathFromObj`'s functions and caches: the whole object orbiting

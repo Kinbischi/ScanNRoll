@@ -55,7 +55,8 @@ Python/
 ├── rawProfileUdpCapturing.py             # ACTIVE  acquisition: multi-sensor UDP → HDF5 (source_ip-tagged; warm-up pre-check)
 ├── rawProfileCheckCapture.py             # TOOL    capture QA: per-sensor NTP sync + dropped-frame completeness (CLI + warm-up)
 ├── rawProfileViewer.py                   # TOOL    standalone raw-capture 3D viewer (belt-speed slider, coloured by sensor)
-├── datasetConfig.py                      # ACTIVE  central dataset paths (RAW / PLC / derived PROCESSED)
+├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE + per-day PLC clock offset
+├── regressionCheck.py                    # TOOL    (temporary) baseline check of the May Exp1 cache + plot numbers during the multi-material refactor
 ├── profileProcessing.py                  # ACTIVE  process entry point: raw → processed cache
 ├── dataAnalysis.py                       # ACTIVE  plot workbench (# %% cells): cache → 3D plot (raw "before" reconstructed)
 ├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (any cell runnable first)
@@ -75,6 +76,7 @@ Python/
 ├── VideoEditing/profileArea2D/           # SIDE PROJECT (video editing, separate)  standalone 2D clip: one profile's cross-section area varying without breaking (see its README; videos git-ignored)
 ├── VideoEditing/DigitalTwin/             # SIDE PROJECT (video editing, separate)  3D clip of the printPathFromObj digital twin: defects, layer-by-layer print, profile point clouds (see its README; videos git-ignored)
 ├── profileRegistration.py                # LEGACY  alignment/joining (dormant, has .y bug)
+├── tests/  pytest.ini                    # pytest suite (synthetic data only) + its config
 ├── HDf5data/  ProfileData/  Pics/        # data & outputs (git-ignored)
 ├── old/  RandomOther/  testGIthubCircleSquare/  # scratch / experiments (incl. old entry points)
 └── *.md, requirements.txt, .gitignore    # docs & scaffolding
@@ -170,8 +172,8 @@ Units are roughly hundredths of a millimetre (the comments note "20 = 0.20 mm").
 
 ## 8. Testing philosophy
 
-- No test suite exists yet. When adding tests, use **pytest** under a `tests/`
-  directory.
+- A small **pytest** suite lives under `tests/` (run `pytest` from the repo root; `pytest.ini`
+  holds the config). It covers only a few functions so far — add tests there.
 - Start with the **pure, deterministic functions** — highest value, easiest to
   test: `moving_average`, `get_baseline_from_profileBorder`, and width detection
   on synthetic profiles (build a known bump, assert the measured width).
@@ -283,7 +285,12 @@ pip install -r requirements.txt
 python rawProfileUdpCapturing.py
 
 # Process raw profiles into the processed cache (run once / when params change)
-python profileProcessing.py
+python profileProcessing.py                      # the run named by datasetConfig.ACTIVE
+python profileProcessing.py Exp1Good Exp1Ok      # any registered run(s), by key
+python profileProcessing.py --estimate-offset Exp1Good   # only estimate a run's PLC clock offset (writes nothing)
+
+# Run the tests (synthetic data only)
+pytest
 
 # Run the 3D visualisation from the processed cache (needs a display)
 python dataAnalysis.py
@@ -295,7 +302,6 @@ These tools are **not** configured yet — adding them is tracked in
 [TODO.md](TODO.md). When present, the expected commands are:
 
 ```bash
-pytest                 # run the test suite
 ruff check .           # lint
 ruff format .          # format
 mypy .                 # type-check

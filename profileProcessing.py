@@ -4,10 +4,13 @@ Run this whenever the raw data or the processing parameters change. The plotting
 entry point (dataAnalysis.py) then loads the small processed cache instead
 of re-running the (heavy raw load +) processing pipeline every time.
 """
+import argparse
 import logging
 
-from datasetConfig import PLC_FILE, PROCESSED_FILE, RAW_FILE
-from plcData import join_plc_to_profiles, load_plc_csv
+import numpy as np
+
+from datasetConfig import PLC_OFFSET_S_BY_DAY, Experiment, get_experiment
+from plcData import PlcLog, estimate_plc_offset_error, join_plc_to_profiles, load_plc_csv
 from profileLoading import count_profiles, load_profiles, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
@@ -29,7 +32,8 @@ from segmentShape import measure_segment_shape
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-# RAW_FILE / PROCESSED_FILE / PLC_FILE come from datasetConfig (switch datasets there).
+# The run to process (raw file, PLC log, cache path, PLC clock offset) comes from the datasetConfig registry:
+# `python profileProcessing.py` processes datasetConfig.ACTIVE, `python profileProcessing.py <key> ...` any run(s).
 
 # Process only the profiles in the index range [START_PROFILE:END_PROFILE) (0-based,
 # END exclusive). START_PROFILE = 0 and END_PROFILE = None processes everything. The PLC
@@ -43,6 +47,13 @@ END_PROFILE = None
 # (relative heights kept for visualisation); only the categorisation height basis changes.
 SEED_USE_PROFILE_BASELINE = True   # categorize_floor_points
 GROW_USE_PROFILE_BASELINE = False  # grow_profile_points
+
+# Per-run check of the day's PLC clock offset (see _check_plc_offset). The offset used is the hand measurement
+# from the registry; the automatic estimate is only logged next to it. The two are known to differ by about
+# 2 s (see datasetConfig.PLC_OFFSET_S_BY_DAY), so the warning threshold sits above that: it is meant to catch
+# a real mistake (a wrong day entry, a PLC log paired with the wrong capture), not that known gap.
+OFFSET_CHECK_SEARCH_S = 30.0     # how far (+/- s) around the day's offset the run's own estimate is searched
+OFFSET_CHECK_TOLERANCE_S = 5.0   # warn when the run's own estimate differs from the day's offset by more (s)
 
 
 def process_profiles(profiles: list[profileData]) -> tuple[list[profileData], float, float]:
@@ -69,22 +80,28 @@ def process_profiles(profiles: list[profileData]) -> tuple[list[profileData], fl
     return profiles, level_angle, level_offset
 
 
-def main() -> None:
-    # Peek the profile count first (fast, reads no point data) so an out-of-range
-    # request fails immediately instead of after the slow full load.
-    total = count_profiles(RAW_FILE)
+def main(key: str | None = None) -> None:
+    """Process one registered run (default: datasetConfig.ACTIVE) and write its processed cache."""
+    exp = get_experiment(key)
+
+    # Peek the profile count first (reads no point data) so an out-of-range request fails before the
+    # slow full load. For a multi-sensor capture only the run's own sensor is counted and loaded, so
+    # START_PROFILE / END_PROFILE and raw_start / raw_end index that sensor's sequence.
+    total = count_profiles(exp.raw_file, exp.source_ip)
     start = START_PROFILE
     end = total if END_PROFILE is None else END_PROFILE
 
-    logger.info("Processing profiles [%d:%d] of %d", start, end, total)
-    profiles = load_profiles(RAW_FILE, start, end)
+    logger.info("Processing run %s (%s): profiles [%d:%d] of %d%s", exp.key, exp.material, start, end, total,
+                f" from sensor {exp.source_ip}" if exp.source_ip else "")
+    profiles = load_profiles(exp.raw_file, start, end, source_ip=exp.source_ip)
+    plc = load_plc_csv(exp.plc_file, offset_s=exp.plc_offset_s)
+    _check_plc_offset(profiles, plc, exp)  # on the raw heights, before levelling
     profiles, level_angle, level_offset = process_profiles(profiles)
 
     # Join the machine PLC log by timestamp. This drops profiles outside the mutual overlap;
     # record the surviving raw index span (a contiguous head/tail trim, arrival_time being
     # monotonic) so dataAnalysis can load the matching raw slice for the overlay cell.
-    plc = load_plc_csv(PLC_FILE)
-    covered = [i for i, p in enumerate(profiles)
+    covered =[i for i, p in enumerate(profiles)
                if p.arrivalTime is not None and plc.time[0] <= p.arrivalTime <= plc.time[-1]]
     if not covered:
         raise ValueError("No profiles overlap the PLC log time window")
@@ -109,12 +126,69 @@ def main() -> None:
     measure_segment_shape(profiles)    # -> segmentBody{Area,Width,Height}{Thinning,Steadiness}, segmentCriticalArea,
                                        #    segmentRuptureLength, segmentHeadOvershoot, segmentRuptures, segmentSection
 
-    save_profiles(profiles, PROCESSED_FILE, kind="processed", source_file=RAW_FILE,
+    # Provenance of the cache: which run it is and what it was built from (file attributes only).
+    provenance = {"experiment": exp.key, "material": exp.material,
+                  "plc_file": exp.plc_file, "plc_offset_s": exp.plc_offset_s}
+    if exp.source_ip is not None:  # single-sensor captures have no sensor selection to record
+        provenance["source_ip"] = exp.source_ip
+    save_profiles(profiles, exp.processed_file, kind="processed", source_file=exp.raw_file,
                   raw_start=raw_start, raw_end=raw_end,
-                  level_angle=level_angle, level_offset=level_offset)
+                  level_angle=level_angle, level_offset=level_offset, **provenance)
     logger.info("Done: wrote %d processed profiles to %s (raw span [%d:%d])",
-                len(profiles), PROCESSED_FILE, raw_start, raw_end)
+                len(profiles), exp.processed_file, raw_start, raw_end)
+
+
+def _check_plc_offset(profiles: list[profileData], plc: PlcLog, exp: Experiment) -> None:
+    """Log THIS run's automatic PLC clock-offset estimate next to the offset actually used.
+
+    For information only: the run is always joined with the day's hand-measured offset from the registry;
+    the estimate (belt stop/start in the profiles vs. the log) never changes the result. Warns when it
+    differs from the offset used by more than `OFFSET_CHECK_TOLERANCE_S`.
+    """
+    result = estimate_plc_offset_error(profiles, plc, search_s=OFFSET_CHECK_SEARCH_S)
+    if result is None:
+        logger.info("PLC offset check: no belt stop/start inside run %s — no automatic estimate to compare "
+                    "with the %.1f s used", exp.key, exp.plc_offset_s)
+        return
+    error_s, agreement = result
+    level = logging.WARNING if abs(error_s) > OFFSET_CHECK_TOLERANCE_S else logging.INFO
+    logger.log(level, "PLC offset check: run %s is joined with the hand-measured %.1f s; its automatic estimate "
+               "(belt stop/start) is %.2f s (difference %+.2f s, agreement %.3f) — not used",
+               exp.key, exp.plc_offset_s, exp.plc_offset_s + error_s, error_s, agreement)
+
+
+def estimate_offsets(keys: list[str]) -> None:
+    """Estimate the PLC clock offset of each named run from scratch and log the median per experiment day.
+
+    For comparison with the hand-measured offsets in `datasetConfig.PLC_OFFSET_S_BY_DAY` (which the pipeline
+    uses). The per-day median is the robust figure: single runs can be off by a few seconds, and a run without
+    a belt stop/start gives no estimate. Reads the raw files only; writes nothing.
+    """
+    by_day: dict[str, list[float]] = {}
+    for key in keys:
+        exp = get_experiment(key)
+        profiles = load_profiles(exp.raw_file, source_ip=exp.source_ip)
+        result = estimate_plc_offset_error(profiles, load_plc_csv(exp.plc_file, offset_s=0.0))
+        if result is None:
+            logger.info("%s (%s): no belt stop/start to align — no estimate", exp.key, exp.day)
+            continue
+        offset_s, agreement = result
+        logger.info("%s (%s): PLC clock offset %.2f s (agreement %.3f)", exp.key, exp.day, offset_s, agreement)
+        by_day.setdefault(exp.day, []).append(offset_s)
+    for day, offsets in by_day.items():
+        logger.info("%s: median %.2f s over %d run(s), spread %.2f..%.2f s — registry (hand-measured, used): %s", day,
+                    float(np.median(offsets)), len(offsets), min(offsets), max(offsets),
+                    PLC_OFFSET_S_BY_DAY.get(day, "no entry"))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Process raw LIDAR profiles into the processed cache.")
+    parser.add_argument("keys", nargs="*", help="run key(s) from datasetConfig.EXPERIMENTS (default: ACTIVE)")
+    parser.add_argument("--estimate-offset", action="store_true",
+                        help="only estimate the PLC clock offset of the named runs (no processing, writes nothing)")
+    args = parser.parse_args()
+    if args.estimate_offset:
+        estimate_offsets(args.keys or [get_experiment().key])
+    else:
+        for run_key in args.keys or [None]:
+            main(run_key)

@@ -20,6 +20,66 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
       wire-format class in `rawProfileUdpCapturing.py` was renamed to `ProfileDataRaw`. See
       [CHANGELOG.md](CHANGELOG.md).
 
+## Multi-material extension (in progress — 2026-09-30 clay/water/VMA campaign)
+
+Step-by-step work; done so far: the run registry (`datasetConfig.py`) and reading the new captures (centre
+sensor selection, PLC columns by name, PLC clock-offset estimate). Open items found along the way:
+
+- [ ] **Open question: hand-measured vs. automatic PLC clock offset differ by ~2 s.** The pipeline joins
+      with the hand measurements (`PLC_OFFSET_S_BY_DAY`: 564 s for 2026-05-28, 657 s for 2026-09-30 —
+      decision of 2026-11-23); the automatic belt stop/start estimate (`plcData.estimate_plc_offset_error`)
+      is kept and logged per run but not used. It gives 562.2 s for May (Exp1 561.7 s, Exp2 562.7 s; Exp3
+      has no belt stop) and 659.0 s for September (median of 12 runs, 9 within 0.1 s): 2 s BELOW the hand
+      value in May, 2 s ABOVE it in September. A fixed machine delay would shift both days the same way, so
+      it cannot explain both. Things to check: does the PLC log the speed command or the measured belt
+      speed; how exactly the two clocks were read off; whether the capture PC's clock was stepped (NTP)
+      during the day. Single edges for reference: under the hand offsets the profiles freeze 2.1–2.2 s
+      AFTER the logged stop in May and 2.0 s BEFORE it in September; belt starts are less sharp than stops
+      in both campaigns. A trial reprocess of May Exp1 with 562.2 s moved the per-speed medians by < 1 %
+      (largest effects at the sparsely populated 0.06 m/s level), so the choice only matters near
+      speed-level boundaries.
+- [ ] **Per-run spread of the automatic offset estimate on 2026-09-30.** Exp3Good1 (656.0 s) and Exp6_2
+      (657.8 s) sit away from the day's 659.0 s median, Exp1Weird's estimate is far off, and Exp2Good2 has
+      no belt stop to estimate from. Irrelevant while the hand measurement is used; look at why if the
+      estimate is ever adopted.
+- [ ] **Findings of the per-run look at the seven W/C 1.375 runs (2026-11-23; thresholds deliberately left
+      unchanged — one shared set for all materials for now).** All seven process cleanly and look
+      physically sensible (mean area × belt speed is 98–111 % of the pump flow on nearly every plateau; beads
+      are 13–14 mm high against the 2.5 mm filament threshold; the filament sits 4 mm off the scan centre,
+      well inside the positional prior). The sensor geometry equals May's (566 points, 120 µm spacing,
+      67 mm scan width), so the rules counted in POINTS mean the same; the scan rate is 164–166 Hz against
+      226 Hz in May, so the rules counted in PROFILES (`SEGMENT_SHAPE_SMOOTH` = 7, `NECK_WIDTH_TOL` = 6,
+      `PEAK_MARK_HALFWIDTH` / `NECK_MARK_HALFWIDTH` = 5) reach 1.37× further in mm at the same belt speed.
+      Things that differ from May and may deserve a per-material look later:
+      - *Residue between segments stays floor.* A thin trail (1–2 mm high) is left on the paper between
+        segments; it is below the 2.5 mm seed threshold, so those profiles count as flat / defect. Share of
+        flat profiles with points above 1.5 mm: May 7.5 %; September 11–18 %, Exp2Good2 30 %, Exp3Good1 52 %.
+      - *`widthFlank` is missing more often:* on 5.6–9.2 % of filament profiles against 1.8 % in May.
+      - *"High width change" sort-out hits the VMA 1 % runs:* 3 / 10 / 20 segments in Exp3Good1 / Good2 /
+        Good3Inverse, none in the other runs (`WIDTH_CHANGE_MAX_FRAC` = 0.40 was tuned on May).
+      - *Exp2Good1 has a disturbed stretch (≈15–45 s, the 0.10 m/s plateau):* the paper lifts by up to 5 mm
+        at the scan edges, the filament wanders ~5 mm sideways and two blobs pass (up to 950 mm² against a
+        normal ~190 mm²). Its last 193 s are a standing belt, and the 0.22 m/s plateau is almost empty.
+      - *Throughput check differs between campaigns:* mean area × belt speed is 100–111 % of the pump flow in
+        September but 85–93 % in May (56 % at 0.02 m/s) — unexplained.
+      - *Segment lengths* are ~85 mm (median) in every September run against 113 mm in May; none falls in
+        the 500–600 mm band between the plot cut-off and the continuous-filament cut-off.
+- [ ] **The floor/filament tuning cell in `dataAnalysis.py` is out of date** (its default values differ from
+      the pipeline's constants and a comment still quotes the old "20 / 5"). Bring it in line before
+      using it to retune anything.
+- [ ] **Three PLC columns of the 2026-09-30 logs are ignored** (`humidityAmbient` — constantly 0,
+      `pressureViscoStartVMA`, `temperatureAmbient`). Add them as optional channels if they become useful.
+- [ ] **`count_profiles` with a sensor filter scans every group's attributes** (~11 s on a 73,600-profile
+      capture) and `load_profiles` scans them again. Fine for now; return the count from the load if the
+      double scan becomes annoying.
+- [ ] **`exportSegmentAreas.py` still exports the May Exp1 run** (it defaults to the fixed
+      `datasetConfig.PROCESSED_FILE` alias) into one shared `SegmentAreaCsv/` folder. Make it take a run
+      key and write per-run output so runs cannot overwrite each other.
+- [ ] **Confirm the May mix ratio.** The registry lists the May runs as water/clay 1.3 from the note
+      "1.3 clay ratio to water" — the direction of that ratio is unconfirmed.
+- [ ] **Remove `regressionCheck.py`** (and the `*.baseline.*` files next to the May cache) when the
+      multi-material refactor is finished.
+
 ## P2 — Maintainability
 
 - [ ] **Introduce a `config.py` (or constants module)** for the unit-dependent
@@ -54,7 +114,8 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
       area/max-height block is intentionally kept for later.
 - [ ] **Migrate `print` → `logging`** in `rawProfileUdpCapturing.py` (and elsewhere) with a
       module-level logger.
-- [ ] **Add a `pytest` suite** under `tests/`, starting with the pure functions
+- [ ] **Grow the `pytest` suite** under `tests/` (started: `tests/test_ingest.py` covers sensor selection,
+      by-name PLC columns and the clock-offset estimate on synthetic files). Next the pure functions
       (`moving_average`, `get_baseline_from_profileBorder`, width detection on a
       synthetic bump). No sensor/network/display dependence.
 - [ ] **Add lint/type-check config** (`ruff`, `mypy`) and a `pyproject.toml` once

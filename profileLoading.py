@@ -95,17 +95,42 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
     print(f"Wrote {len(profiles)} profiles to {fileName}")
 
 
-def count_profiles(fileName: str) -> int:
-    """Return the number of profiles in an HDF5 file (fast; reads no point data).
+def _raw_profile_names(f: "h5py.File", source_ip: "str | None") -> list[str]:
+    """Sorted `profile_NNNNNN` group names of a raw acquisition file (= capture order).
+
+    `source_ip=None` returns every profile (a single-sensor capture). Otherwise only the profiles whose
+    `source_ip` attribute equals it — one sensor out of a multi-sensor capture, whose profiles are
+    interleaved in the file. Raises if that sensor has no profiles in the file.
+    """
+    names = sorted(name for name in f.keys() if name.startswith("profile_"))  # noqa: SIM118 (h5py typing)
+    if source_ip is None:
+        return names
+    present: dict[str, int] = {}
+    kept: list[str] = []
+    for name in names:
+        ip = cast("h5py.Group", f[name]).attrs.get("source_ip")
+        ip = ip.decode() if isinstance(ip, bytes) else str(ip)
+        present[ip] = present.get(ip, 0) + 1
+        if ip == source_ip:
+            kept.append(name)
+    if not kept:
+        raise ValueError(f"no profiles from sensor {source_ip!r} in {f.filename}; sensors present: {present}")
+    return kept
+
+
+def count_profiles(fileName: str, source_ip: "str | None" = None) -> int:
+    """Return the number of profiles in an HDF5 file (reads no point data).
 
     Handles both the columnar layout (from `n_profiles`) and the legacy per-group layout
-    (counts `profile_` groups — raw acquisition files and older caches).
+    (counts `profile_` groups — raw acquisition files and older caches). For a raw multi-sensor capture,
+    `source_ip` counts only that sensor's profiles (this scans every group's attributes, so it is no longer
+    instant); it is ignored for a processed cache, which holds one sensor.
     """
     with h5py.File(fileName, "r") as f:
         if f.attrs.get("layout") == "columnar":
             points = cast("h5py.Group", f["points"])
             return int(cast("h5py.Dataset", points["lengths"]).shape[0])
-        return sum(1 for name in f.keys() if name.startswith("profile_"))
+        return len(_raw_profile_names(f, source_ip))
 
 
 def read_file_attrs(fileName: str) -> dict:
@@ -114,7 +139,8 @@ def read_file_attrs(fileName: str) -> dict:
         return {key: f.attrs[key] for key in f.attrs}
 
 
-def load_profiles(fileName: str, start: int = 0, end: int | None = None) -> list[profileData]:
+def load_profiles(fileName: str, start: int = 0, end: int | None = None,
+                  source_ip: "str | None" = None) -> list[profileData]:
     """Load profileData objects from an HDF5 file into a list.
 
     Reads two kinds of file, routed by their file-level attributes:
@@ -128,6 +154,10 @@ def load_profiles(fileName: str, start: int = 0, end: int | None = None) -> list
 
     Only profiles in the index range [start:end) are read, so a sub-range can be loaded without
     reading the whole file. Defaults load everything.
+
+    `source_ip` (raw files only) selects one sensor of a multi-sensor capture: only profiles with that
+    `source_ip` attribute are loaded, and [start:end) then indexes that sensor's own sequence. The default
+    None loads every profile, as for a single-sensor capture. Ignored for a processed cache.
     """
     with h5py.File(fileName, "r") as f:
         if f.attrs.get("layout") == "columnar":
@@ -139,7 +169,7 @@ def load_profiles(fileName: str, start: int = 0, end: int | None = None) -> list
                 "layout with `python profileProcessing.py` (the legacy processed-cache reader "
                 "was removed).")
         else:
-            profiles = _load_raw(f, start, end)
+            profiles = _load_raw(f, start, end, source_ip)
     print(f"Loaded {len(profiles)} profiles from {fileName}")
     return profiles
 
@@ -185,16 +215,18 @@ def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str
     return profiles
 
 
-def _load_raw(f: "h5py.File", start: int, end: "int | None") -> list[profileData]:
+def _load_raw(f: "h5py.File", start: int, end: "int | None",
+              source_ip: "str | None" = None) -> list[profileData]:
     """Load a raw acquisition file: one `profile_NNNNNN` group each, taking `x`/`z` plus the two
     timing attributes the analysis uses. The rest of the sensor metadata is ignored.
 
     `arrival_time` -> `arrivalTime` (absolute capture clock, for the PLC join); `timestamp_sec`(+usec)
     -> `sensorTime` (low-jitter sensor clock, for the physical plot spacing). The full geometry /
-    scalar fields are produced by processing, not read here.
+    scalar fields are produced by processing, not read here. `source_ip` keeps one sensor's profiles
+    (see `_raw_profile_names`); None keeps all.
     """
     profiles = []
-    profile_names = sorted(name for name in f.keys() if name.startswith("profile_"))
+    profile_names = _raw_profile_names(f, source_ip)
     for group_name in profile_names[start:end]:
         group = cast("h5py.Group", f[group_name])
         if "x" not in group or "z" not in group:

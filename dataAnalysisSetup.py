@@ -7,10 +7,14 @@ cache and reconstructs raw ("before") once and caches it, so repeated cell runs 
 processing module — it only wires up the workbench (no `process_profiles` here); the cache is built by
 `profileProcessing.py`.
 """
+import importlib
+import logging
+import os
+
 import pyvista as pv
 
+import datasetConfig
 import profile3Dplotting
-from datasetConfig import PROCESSED_FILE
 from featureComparison import compare_features
 from featurePlcTrends import DEFAULT_FEATURES, plot_feature_plc_trends
 from featureProportion import PROPORTION_SUBJECTS, plot_feature_proportion
@@ -18,6 +22,8 @@ from featureRates import RATE_METRICS, plot_feature_rates
 from plcData import ALL_PLC_COLUMNS
 from profileLoading import load_profiles, read_file_attrs
 from profileProcessingAlgorithms import unlevel_profiles
+
+logger = logging.getLogger(__name__)
 
 pv.global_theme.notebook = False  # show() pops the native interactive window (not a static inline image)
 
@@ -62,21 +68,35 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
                     "isNotFlat", "isSegment", "isContinuousFilament",
                     "segmentShapeStatus", "segmentSection")
 
-_cache: dict = {}  # in-process cache of the loaded data (so repeated cell runs don't reload)
+_cache: dict = {}  # in-process cache of ONE loaded run (so repeated cell runs don't reload); keyed by "key"
 
 
-def load(force: bool = False) -> "tuple[list, list]":
-    """Load the processed cache + reconstruct raw ("before"), caching the result. Returns (raw, processed).
+def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
+    """Load one run's processed cache + reconstruct raw ("before"), caching the result. Returns (raw, processed).
 
-    Cached in-process, so running any cell that calls `load()` is instant after the first load. Pass
-    `force=True` to re-read the cache from disk (e.g. after reprocessing) without restarting the kernel.
+    `key` names a run in `datasetConfig.EXPERIMENTS`; the default is `datasetConfig.ACTIVE`, re-read from the
+    file on every call — so switching runs is: edit `ACTIVE`, re-run the cell (no kernel restart).
+
+    One run is cached in-process, so running any cell that calls `load()` is instant after the first load;
+    asking for a different run replaces it. Pass `force=True` to re-read the cache from disk (e.g. after
+    reprocessing) without restarting the kernel.
     """
-    if force or "processed" not in _cache:
-        processed = load_profiles(PROCESSED_FILE)                # levelled columnar cache
-        attrs = read_file_attrs(PROCESSED_FILE)
+    if key is None:
+        importlib.reload(datasetConfig)  # pick up an edited ACTIVE / registry without restarting the kernel
+    exp = datasetConfig.get_experiment(key)
+    if force or _cache.get("key") != exp.key:
+        if not os.path.exists(exp.processed_file):
+            raise FileNotFoundError(f"Run {exp.key} has no processed cache yet ({exp.processed_file}); "
+                                    f"build it with `python profileProcessing.py {exp.key}`")
+        processed = load_profiles(exp.processed_file)            # levelled columnar cache
+        attrs = read_file_attrs(exp.processed_file)
+        if attrs.get("source_file") != exp.raw_file:
+            logger.warning("Cache %s was built from %r, but the registry lists %r for run %s — reprocess it",
+                           exp.processed_file, attrs.get("source_file"), exp.raw_file, exp.key)
         raw = unlevel_profiles(processed, float(attrs["level_angle"]), float(attrs["level_offset"]))  # "before"
-        print(f"{len(raw)} raw (reconstructed) / {len(processed)} processed profiles")
-        _cache["raw"], _cache["processed"] = raw, processed
+        print(f"Run {exp.key} ({exp.material}): {len(raw)} raw (reconstructed) / {len(processed)} processed profiles")
+        _cache.clear()
+        _cache.update(key=exp.key, raw=raw, processed=processed)
     return _cache["raw"], _cache["processed"]
 
 

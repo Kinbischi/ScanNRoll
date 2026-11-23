@@ -26,7 +26,7 @@ VOXEL = 10   # same as dataAnalysisSetup.VOXEL_SIZE (profile units, 0.01 mm)
 _ANACONDA_FFMPEG = r"C:\Users\zimme\anaconda3\pkgs\ffmpeg-4.2.2-he774522_0\Library\bin\ffmpeg.exe"
 FFMPEG = os.environ.get("FFMPEG") or shutil.which("ffmpeg") or _ANACONDA_FFMPEG  # needs libx264 + aac
 
-_raw, processed = load()
+_raw, processed = load("MayExp1")  # pinned: this clip addresses segments of the May Exp1 run by index
 zpath = np.cumsum(profile_advance_distances(processed))  # linear layout: profile i at world (x, height, zpath[i])
 
 
