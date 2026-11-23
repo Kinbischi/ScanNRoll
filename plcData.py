@@ -45,10 +45,11 @@ DERIVED_PLC_COLUMNS: tuple[str, ...] = (
     "pipePressureDifference", "flowVelocity", "conveyorExtrusionVelocityDifference")
 
 # Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
-# time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` (stored on each profile by the join)
-# and `isSpeedTransition` (a 0/1 `profileData` property: scan-time speed != deposition speed), listed right
-# after `rollerbandSpeed`. `depositionPumpFlow` is stored too, for the per-speed statistics only.
-DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "isSpeedTransition")
+# time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` and `depositionPumpFlow` (stored on
+# each profile by the join) and `isSpeedTransition` (a 0/1 `profileData` property: scan-time speed !=
+# deposition speed), listed right after `rollerbandSpeed`. `depositionTime` is stored too — the moment of
+# the deposition reading, which the speed levels are judged at (`deposition_levels`); not a plot channel.
+DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "isSpeedTransition", "depositionPumpFlow")
 SPEED_CHANNEL = "rollerbandSpeed"   # belt speed (m/s): integrated to belt travel; also marks belt stop / start
 PUMP_CHANNEL = "mortarPumpFlow"     # mortar pump flow (L/min)
 NOZZLE_TO_SENSOR_DISTANCE_M = 0.5   # belt travel (m) from the nozzle to the sensor's laser line — one value for all runs
@@ -201,8 +202,9 @@ def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
 
     Besides that machine state at SCAN time, each kept profile gets the state at the moment its
     cross-section was DEPOSITED, `nozzle_to_sensor_m` of belt travel earlier (see
-    `deposition_sample_indices`): ``depositionSpeed`` (belt speed, m/s) and ``depositionPumpFlow`` (mortar
-    pump flow, L/min). Both stay None where the log does not reach back that far.
+    `deposition_sample_indices`): ``depositionTime`` (that moment, on the profile clock; the time of the PLC
+    sample then in force), ``depositionSpeed`` (belt speed, m/s) and ``depositionPumpFlow`` (mortar pump
+    flow, L/min). All three stay None where the log does not reach back that far.
     """
     if len(plc) == 0:
         raise ValueError("PLC log is empty")
@@ -225,6 +227,7 @@ def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
     deposited = deposition_sample_indices(plc, scan_times, nozzle_to_sensor_m)
     speed, pump = plc.channels[SPEED_CHANNEL], plc.channels[PUMP_CHANNEL]
     for p, i in zip(kept, deposited):
+        p.depositionTime = float(plc.time[i]) if i >= 0 else None
         p.depositionSpeed = float(speed[i]) if i >= 0 else None
         p.depositionPumpFlow = float(pump[i]) if i >= 0 else None
 

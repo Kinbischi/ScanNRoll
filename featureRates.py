@@ -7,9 +7,17 @@ sparse events (necks) and for continuous filaments: e.g. the low-speed necks liv
 filaments the stepwise plot filters out, so only a pooled rate surfaces them. It is also distance-normalised
 (per metre), so a 4 m filament and a 0.2 m segment are directly comparable regardless of how much was printed.
 
+Each profile is grouped by the belt speed its cross-section was DEPOSITED at (`depositionSpeed`), not the
+speed while it was scanned: the sensor sits ~0.5 m downstream of the nozzle, so right after a speed change it
+still sees material laid down at the previous speed. A "belt speed at" radio switches to the scan-time speed
+(`rollerbandSpeed`, the grouping used before) for comparison. Lengths always come from the scan-time speed —
+it is what spaces the profiles. Only printing profiles count (`printing_mask`: belt moving at the scan, pump
+on at the deposition).
+
 A speed level is a speed the belt is HELD at (`profileProcessingAlgorithms.plateau_levels`): the steps of a
-ramp-down or a momentary blip (held for under `MIN_LEVEL_DWELL_S`) are no level, so profiles scanned then add
-to no bar — otherwise every ramp step would become a bar of its own with a rate of "one event / a few mm".
+ramp-down or a momentary blip (held for under `MIN_LEVEL_DWELL_S`) are no level, so profiles of such a
+stretch add to no bar — otherwise every ramp step would become a bar of its own with a rate of "one event /
+a few mm".
 
 Each metric is a small function in `RATE_METRICS` mapping the shared `_RateContext` to `{speed: (value, n)}`;
 add an entry to extend the plot (a reusable "channel" for any per-speed rate/fraction). Shipped metrics:
@@ -29,31 +37,37 @@ from matplotlib.widgets import RadioButtons
 
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
-    IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, plateau_levels,
-    profile_advance_distances, profile_times,
+    DEPOSITION_SPEED, IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask,
+    channel_levels, printing_mask, profile_advance_distances,
 )
 
 logger = logging.getLogger(__name__)
 
 _BAR_COLOUR = "indianred"
 
+# The belt speed the profiles are grouped by: radio label -> profile field. "deposition" (default) = the
+# speed the cross-section was laid down at, which is what shaped it; "scan" = the speed while it was scanned
+# (the grouping used before the deposition speed existed), kept to compare the two.
+SPEED_BASES: dict[str, str] = {"deposition": DEPOSITION_SPEED, "scan": "rollerbandSpeed"}
+
 
 class _RateContext:
     """Per-profile arrays + run structure for the rate metrics, computed once and shared by all of them."""
 
-    def __init__(self, profiles: list[profileData], idle_speed: float = IDLE_SPEED) -> None:
+    def __init__(self, profiles: list[profileData], speed_field: str = DEPOSITION_SPEED,
+                 idle_speed: float = IDLE_SPEED) -> None:
         self.profiles = profiles
-        self.dist = profile_advance_distances(profiles)          # inter-profile advance (profile units)
-        self.speed = np.array([p.rollerbandSpeed if p.rollerbandSpeed is not None else np.nan
-                               for p in profiles], float)
+        self.speed_field = speed_field
+        self.dist = profile_advance_distances(profiles)          # inter-profile advance (profile units; scan-time speed)
         self.seg = _segment_mask(profiles)                       # cleaned isSegment membership
         self.neck = np.array([p.segmentNeck if p.segmentNeck is not None else 0.0 for p in profiles], float)
         self.ruptures = [p.segmentRuptures for p in profiles]    # per-profile broadcast rupture flag (0/1/None)
-        self.non_idle = np.isfinite(self.speed) & (self.speed != idle_speed)
-        # Each profile's speed level: the plateau it was scanned on; NaN while idle or on a transient
-        # (a ramp step / blip held for less than MIN_LEVEL_DWELL_S), which belongs to no level.
-        self.level = plateau_levels(self.speed, profile_times(profiles))
-        self.level[~self.non_idle] = np.nan
+        self.printing = printing_mask(profiles, idle_speed)      # belt moving at the scan, pump on at the deposition
+        # Each profile's speed level: the plateau of `speed_field` it belongs to; NaN when it is not printing,
+        # the speed is unknown or zero, or on a transient (a ramp step / blip held for less than
+        # MIN_LEVEL_DWELL_S), which belongs to no level.
+        self.level = channel_levels(profiles, speed_field)
+        self.level[~self.printing | (self.level == idle_speed)] = np.nan
         self.levels = sorted({float(lv) for lv in self.level[np.isfinite(self.level)]})
 
     def length_m(self, mask: "np.ndarray | None" = None) -> "dict[float, float]":
@@ -125,32 +139,46 @@ RATE_METRICS: "dict[str, tuple[str, str, object]]" = {
 
 
 class FeatureRatePlot:
-    """Interactive bar plot: one pooled RATE per rollerband speed, switchable via a left radio (RATE_METRICS)."""
+    """Interactive bar plot: one pooled RATE per belt-speed level. Left radios switch the metric (RATE_METRICS)
+    and the speed the profiles are grouped by (SPEED_BASES: at deposition / at the scan)."""
 
     def __init__(self, profiles: list[profileData], metrics: dict = RATE_METRICS,
                  initial: str = "neckRate", idle_speed: float = IDLE_SPEED) -> None:
         if not metrics:
             raise ValueError("no rate metrics given")
-        self._ctx = _RateContext(profiles, idle_speed)
-        if not self._ctx.levels:
-            raise ValueError("no non-idle profiles (all rollerbandSpeed == idle or missing)")
+        # one context per speed basis; a basis without any level (e.g. no deposition speed in an old cache)
+        # is not offered
+        contexts = {basis: _RateContext(profiles, field, idle_speed) for basis, field in SPEED_BASES.items()}
+        self._ctx = {basis: ctx for basis, ctx in contexts.items() if ctx.levels}
+        if not self._ctx:
+            raise ValueError("no printing profiles on a speed level (belt idle, pump off or speed missing)")
+        self._bases = list(self._ctx)
+        self._basis = self._bases[0]
         self._metrics = metrics
         self._names = list(metrics)
         self._active = initial if initial in metrics else self._names[0]
-        self._results = {name: fn(self._ctx) for name, (_, _, fn) in metrics.items()}  # precompute all metrics
-        logger.info("Feature rates: %d speed levels, %d metrics", len(self._ctx.levels), len(self._names))
+        # precompute every metric for every speed basis: {basis: {metric: {level: (value, n)}}}
+        self._results = {basis: {name: fn(ctx) for name, (_, _, fn) in metrics.items()}
+                         for basis, ctx in self._ctx.items()}
+        logger.info("Feature rates: %s, %d metrics",
+                    ", ".join(f"{len(ctx.levels)} {basis}-speed levels" for basis, ctx in self._ctx.items()),
+                    len(self._names))
         self._build_figure()
         self._render()
 
     def _build_figure(self) -> None:
-        """Main bar axes + a left radio to pick the metric (one entry per RATE_METRICS)."""
+        """Main bar axes + two left radios: the metric (one entry per RATE_METRICS) and the speed basis."""
         self.fig = plt.figure(figsize=(11, 6))
         self.ax = self.fig.add_axes((0.30, 0.12, 0.66, 0.80))
-        self._radio_ax = self.fig.add_axes((0.02, 0.35, 0.22, 0.32), frame_on=True)
+        self._radio_ax = self.fig.add_axes((0.02, 0.45, 0.22, 0.32), frame_on=True)
         self._radio_ax.set_title("rate metric", fontsize=9)
         labels = [self._metrics[n][0] for n in self._names]
         self._radio = RadioButtons(self._radio_ax, labels, active=self._names.index(self._active))
         self._radio.on_clicked(self._on_pick)
+        self._basis_ax = self.fig.add_axes((0.02, 0.16, 0.22, 0.20), frame_on=True)
+        self._basis_ax.set_title("belt speed at", fontsize=9)
+        self._basis_radio = RadioButtons(self._basis_ax, self._bases, active=0)
+        self._basis_radio.on_clicked(self._on_basis)
 
     def _on_pick(self, label: str) -> None:
         """Radio callback: switch the active metric by its display label and re-render."""
@@ -160,12 +188,18 @@ class FeatureRatePlot:
                 break
         self._render()
 
+    def _on_basis(self, label: str) -> None:
+        """Radio callback: switch the speed the profiles are grouped by (deposition / scan) and re-render."""
+        self._basis = label
+        self._render()
+
     def _render(self) -> None:
         """Draw the active metric as one bar per speed level, annotated with its value and n (event/sample count)."""
         self.ax.clear()
         display, unit, _ = self._metrics[self._active]
-        result = self._results[self._active]
-        levels = self._ctx.levels
+        ctx = self._ctx[self._basis]
+        result = self._results[self._basis][self._active]
+        levels = ctx.levels
         xs = np.arange(len(levels))
         vals = np.array([result[lv][0] for lv in levels], float)
         counts = [result[lv][1] for lv in levels]
@@ -176,7 +210,7 @@ class FeatureRatePlot:
             self.ax.text(x, (v if np.isfinite(v) else 0.0) + top * 0.02, txt, ha="center", va="bottom", fontsize=8)
         self.ax.set_xticks(xs)
         self.ax.set_xticklabels([f"{lv:g}" for lv in levels])
-        self.ax.set_xlabel("rollerbandSpeed (m/s)")
+        self.ax.set_xlabel(f"{ctx.speed_field} (m/s)  —  belt speed at the {self._basis}")
         self.ax.set_ylabel(f"{display}  ({unit})")
         self.ax.set_title(f"Per-speed {display}: pooled over all filament/runs at each speed  (n = event / sample count)")
         self.ax.margins(y=0.15)
@@ -188,7 +222,7 @@ class FeatureRatePlot:
 
 def plot_feature_rates(profiles: list[profileData], metrics: dict = RATE_METRICS,
                        initial: str = "neckRate") -> FeatureRatePlot:
-    """Open the interactive per-rollerband-speed rate bar plot (see module docstring). Returns the plot object."""
+    """Open the interactive per-belt-speed rate bar plot (see module docstring). Returns the plot object."""
     plot = FeatureRatePlot(profiles, metrics=metrics, initial=initial)
     plot.show()
     return plot

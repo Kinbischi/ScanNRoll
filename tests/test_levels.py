@@ -62,7 +62,7 @@ def test_rates_plot_sees_only_the_held_speeds() -> None:
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
         p.rollerbandSpeed, p.sensorTime, p.isSegment = float(v), float(ti), True
         profiles.append(p)
-    ctx = _RateContext(profiles)
+    ctx = _RateContext(profiles, "rollerbandSpeed")  # grouped by the speed at scan time
     assert ctx.levels == [0.1, 0.2]  # no ramp steps, no idle
     lengths = ctx.length_m()
     assert abs(lengths[0.1] - 2.0) < 0.01 and abs(lengths[0.2] - 4.0) < 0.01  # 20 s at 0.1 and at 0.2 m/s

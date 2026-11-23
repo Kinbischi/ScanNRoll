@@ -4,18 +4,23 @@ One datapoint per filament **segment** (a run of `isSegment` profiles, collapsed
 subject like the stepwise run features). Each axis is a **product of up to two `feature ^ power` terms**,
 built live from radios, so you can test relationships such as
 
-    rollerbandSpeed * segmentCriticalWidth   ∝   segmentCriticalArea ** 2      (the default config)
+    depositionSpeed * segmentCriticalWidth   ∝   segmentCriticalArea ** 2      (the default config)
 
-and read off whether they line up. Two readouts, both always shown:
+and read off whether they line up. The belt speed is offered at two moments: `depositionSpeed` (when the
+segment's material left the nozzle — what shaped it; used for the default and the point colour) and
+`rollerbandSpeed` (while it was scanned, ~0.5 m of belt travel later; kept to compare). Two readouts, both
+always shown:
 - a **through-origin fit** `y = k·x` with its R² and Pearson r — the direct "is P ∝ Q" check;
 - a **log-log fitted exponent** `m` (slope of log y vs log x) — the *measured* power between the two axes,
   so "to the power of two" is measured, not assumed. A linear/log-log axes toggle draws the matching line.
 
 Per-segment values: a broadcast segment feature (segmentCriticalArea/…/segmentVolume) is constant over the
-run, so its per-segment value is just that constant; a per-profile subject (widthOuter, rollerbandSpeed, a
-PLC channel) is aggregated as the **nan-median over the segment's non-idle profiles**. A segment is dropped
-if any active term is non-finite for it (so the rupture/critical tests fall to the ruptured segments only)
-or if it is longer than `MAX_RUN_LENGTH_MM` (a continuous filament, not a discrete segment).
+run, so its per-segment value is just that constant; a per-profile subject (widthOuter, depositionSpeed, a
+PLC channel) is aggregated as the **nan-median over the segment's printing profiles** (`printing_mask`: belt
+moving at the scan, mortar pump on at the deposition). A segment is dropped if any active term is non-finite
+for it (so the rupture/critical tests fall to the ruptured segments only), if its deposition speed is unknown
+(laid down before the PLC log began — no colour), or if it is longer than `MAX_RUN_LENGTH_MM` (a continuous
+filament, not a discrete segment).
 
 Complements `featureComparison` (feature-vs-time) and `featurePlcTrends` (feature-vs-PLC): those are
 per-profile; this one is per-segment and multiplicative.
@@ -28,7 +33,9 @@ from matplotlib.widgets import RadioButtons
 
 from featureComparison import _feature_values  # shared per-profile physical-value helper
 from profile3Dplotting import FEATURE_DISPLAY
-from profileProcessingAlgorithms import IDLE_SPEED, _contiguous_runs, _segment_mask  # idle = excluded from the medians
+from profileProcessingAlgorithms import (  # printing profiles = the ones the per-segment medians are taken over
+    DEPOSITION_SPEED, IDLE_SPEED, _contiguous_runs, _segment_mask, printing_mask,
+)
 from profilePointsClass import profileData
 
 logger = logging.getLogger(__name__)
@@ -45,12 +52,13 @@ PROPORTION_SUBJECTS: tuple[str, ...] = (
     "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentHeadOvershoot",
     "segmentVolume", "segmentLength",
     "widthOuter", "widthFlank", "heightP95", "areaShoelace",
-    "rollerbandSpeed", "flowVelocity", "conveyorExtrusionVelocityDifference",
+    DEPOSITION_SPEED, "rollerbandSpeed", "flowVelocity", "conveyorExtrusionVelocityDifference",
     "pressurePrintHead", "printHeadTorque",
 )
-# Default axis terms = the user's hypothesis: x = segmentCriticalArea²,  y = rollerbandSpeed × segmentCriticalWidth.
+# Default axis terms = the user's hypothesis: x = segmentCriticalArea²,  y = belt speed × segmentCriticalWidth
+# — with the belt speed the segment was deposited at.
 DEFAULT_X_TERMS: tuple[tuple[str, float], ...] = (("segmentCriticalArea", 2.0),)
-DEFAULT_Y_TERMS: tuple[tuple[str, float], ...] = (("rollerbandSpeed", 1.0), ("segmentCriticalWidth", 1.0))
+DEFAULT_Y_TERMS: tuple[tuple[str, float], ...] = ((DEPOSITION_SPEED, 1.0), ("segmentCriticalWidth", 1.0))
 
 
 def _expr_label(terms: list[list]) -> str:
@@ -131,13 +139,13 @@ class FeatureProportionPlot:
 
     def _build_segment_table(self, profiles: list[profileData], idle_speed: float,
                              max_run_length_mm: float) -> None:
-        """One scalar per subject per segment: nan-median over the segment's non-idle profiles (a broadcast
-        feature is constant, so its median = the value). Also stores the per-segment rollerbandSpeed (colour)
+        """One scalar per subject per segment: nan-median over the segment's printing profiles (a broadcast
+        feature is constant, so its median = the value). Also stores the per-segment depositionSpeed (colour)
         and drops runs longer than `max_run_length_mm`."""
         seg = _segment_mask(profiles)
-        idle = np.array([p.rollerbandSpeed == idle_speed for p in profiles])
+        idle = ~printing_mask(profiles, idle_speed)  # not printing: belt standing at the scan / pump off at the deposition
         phys = {s: _feature_values(profiles, s) for s in self._subjects}
-        speed = _feature_values(profiles, "rollerbandSpeed")
+        speed = _feature_values(profiles, DEPOSITION_SPEED)
         length_factor = FEATURE_DISPLAY["segmentLength"][1]
         table: dict[str, list[float]] = {s: [] for s in self._subjects}
         speed_col: list[float] = []
@@ -174,7 +182,7 @@ class FeatureProportionPlot:
         linear/log-log axes-scale radio."""
         self.fig = plt.figure(figsize=(15, 9.5))
         self.ax = self.fig.add_axes((0.07, 0.46, 0.64, 0.48))
-        self.cax = self.fig.add_axes((0.735, 0.46, 0.014, 0.48))  # rollerbandSpeed colour bar
+        self.cax = self.fig.add_axes((0.735, 0.46, 0.014, 0.48))  # depositionSpeed colour bar
 
         # axes-scale (linear / log-log) radio, upper right (clear of the colour-bar label)
         self._scale_ax = self.fig.add_axes((0.85, 0.70, 0.13, 0.16), frame_on=True)
@@ -247,7 +255,7 @@ class FeatureProportionPlot:
         else:
             sc = self.ax.scatter(x, y, c=c, cmap="viridis", s=45, edgecolor="0.25", linewidth=0.4)
             self.cax.set_visible(True)
-            self.fig.colorbar(sc, cax=self.cax, label="rollerbandSpeed")
+            self.fig.colorbar(sc, cax=self.cax, label=f"{DEPOSITION_SPEED} [m/s]")
             self._draw_fit_and_readout(x, y, log_mode)
 
         if log_mode:
@@ -287,16 +295,17 @@ def plot_feature_proportion(profiles: list[profileData],
 
     One point per filament segment. Each axis is a product of up to two `feature ^ power` terms, built live
     from radios (x·term1/2 and y·term1/2 columns), so you can test relationships like
-    `rollerbandSpeed · segmentCriticalWidth ∝ segmentCriticalArea²` (the default). Two readouts: a
+    `depositionSpeed · segmentCriticalWidth ∝ segmentCriticalArea²` (the default). Two readouts: a
     through-origin fit `y = k·x` (k, R², Pearson r) and the log-log fitted exponent m (the measured power
     between the axes); a linear/log-log axes toggle draws the matching line.
 
     Args:
         profiles: processed, PLC-joined profiles (need `isSegment`, the segment-shape features + the
-            aggregated subjects, and `rollerbandSpeed`).
+            aggregated subjects, `rollerbandSpeed` and `depositionSpeed`).
         x_terms, y_terms: initial axis terms as `((feature, power), ...)` (1 or 2 per axis).
         subjects: the pool offered on each term radio (all must be in `FEATURE_DISPLAY`).
-        idle_speed: `rollerbandSpeed` value treated as idle/stopped and excluded from the per-segment medians.
+        idle_speed: `rollerbandSpeed` value treated as idle/stopped; such profiles (and those deposited with
+            the pump off) are excluded from the per-segment medians.
         max_run_length_mm: runs longer than this (continuous filaments) are dropped.
         show: call `plt.show()` before returning (set False for headless use).
 

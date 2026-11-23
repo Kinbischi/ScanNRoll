@@ -2,8 +2,11 @@
 
 Correlates per-profile geometry features and PLC machine-log channels. The plot is built for one
 channel family at a time via the `kind` argument, so `dataAnalysis.py` opens it as two cells:
-- `kind="stepwise"` — a discrete/setpoint channel on x (`rollerbandSpeed`, `printHeadMixxingSpeed`, the
-  two viscotec pumps): the feature is aggregated **per level** as a box or a violin.
+- `kind="stepwise"` — a discrete/setpoint channel on x (the belt speed, `printHeadMixxingSpeed`, the
+  two viscotec pumps): the feature is aggregated **per level** as a box or a violin. The belt speed is
+  offered twice: `depositionSpeed` (default — the speed the cross-section was laid down at, which is what
+  shaped it) and `rollerbandSpeed` (the speed while it was scanned; the sensor sits ~0.5 m downstream of the
+  nozzle, so right after a speed change it still shows material of the previous speed).
 - `kind="continuous"` — a **hexbin density + trend line**, with **any subject on either axis**: a shared
   pool of all features + channels feeds both a single-select x-picker and a multi-select y-panel, so you
   can plot feature-vs-channel, channel-vs-channel, or feature-vs-feature (e.g. torque vs pressure).
@@ -34,8 +37,8 @@ from scipy.stats import spearmanr
 
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
-from profileProcessingAlgorithms import (  # idle convention, runs + cleaned segment membership, speed levels
-    IDLE_SPEED, _contiguous_runs, _segment_mask, plateau_levels, profile_times,
+from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
+    IDLE_SPEED, _contiguous_runs, _segment_mask, channel_levels, printing_mask,
 )
 from profilePointsClass import profileData
 
@@ -47,8 +50,11 @@ CLIP_PERCENTILE = (1.0, 99.0)  # robust range mapped to 0-1 for the normalised m
 # The two channel families, each opened as its own cell via `kind`. mortarPumpFlow (binary) and
 # rollerbandHeight (constant here) are intentionally omitted. Constant channels (e.g. the viscotec
 # pumps at 0 in the current dataset) are still shown — see the force-show note in __init__.
+# The belt speed comes first as depositionSpeed (when the cross-section was laid down), then as
+# rollerbandSpeed (while it was scanned) — the same speed, read at two moments, for comparison.
 STEPWISE_CHANNELS: tuple[str, ...] = (
-    "rollerbandSpeed", "printHeadMixxingSpeed", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow",
+    "depositionSpeed", "rollerbandSpeed", "printHeadMixxingSpeed", "viscoPump1_VMAflow",
+    "viscoPump2_AcceleratorFlow",
 )
 CONTINUOUS_CHANNELS: tuple[str, ...] = (
     "pressurePrintHead", "printHeadTorque", "pressurePipeEnd", "pressurePipeStart",
@@ -92,8 +98,8 @@ class FeaturePlcPlot:
     toggle. Stepwise has feature show-toggles + a channel radio (x); continuous offers a shared
     feature+channel pool on both axes via category-grouped y (multi) and x (single) panels.
 
-    Per-subject scale is fixed once from the (idle-excluded) values, so the normalised multi-feature
-    overlay stays comparable as the x subject / stat / selection change.
+    Per-subject scale is fixed once from the values of the printing profiles, so the normalised
+    multi-feature overlay stays comparable as the x subject / stat / selection change.
     """
 
     def __init__(self, profiles: list[profileData], kind: str, features: tuple[str, ...] = DEFAULT_FEATURES,
@@ -112,16 +118,16 @@ class FeaturePlcPlot:
         if initial_feature not in features:
             raise ValueError(f"initial_feature {initial_feature!r} not in {features}")
 
-        # exclude idle (machine stopped) so averages/trends reflect actual printing; `keep` indexes the
-        # shown profiles within the full list (per-profile level arrays are built on the full list, below)
-        keep = np.flatnonzero([p.rollerbandSpeed is not None and p.rollerbandSpeed != idle_speed
-                               for p in profiles])
+        # only printing profiles (belt moving at the scan, pump on at the deposition — `printing_mask`), so
+        # averages/trends reflect actual printing; `keep` indexes the shown profiles within the full list
+        # (per-profile level arrays are built on the full list, below)
+        printing = printing_mask(profiles, idle_speed)
+        keep = np.flatnonzero(printing)
         if keep.size == 0:
-            raise ValueError("no non-idle profiles (all rollerbandSpeed == idle_speed or missing)")
+            raise ValueError("no printing profiles (belt idle, pump off or rollerbandSpeed missing everywhere)")
         keep = keep[::profile_step]
         profs = [profiles[int(i)] for i in keep]
 
-        self._idle_speed = idle_speed
         self._kind = kind
         self._stat = "median"
         self._shape = "box"
@@ -159,30 +165,32 @@ class FeaturePlcPlot:
             # Each profile's LEVEL of every channel: its value where the channel is held, NaN on a transient
             # (a ramp step / blip held for less than MIN_LEVEL_DWELL_S), which belongs to no level. Built on
             # the FULL profile list — dwell times need the uninterrupted sequence — then cut to the shown set.
-            times = profile_times(profiles)
-            self._full_level = {c: plateau_levels(_feature_values(profiles, c), times) for c in channels}
+            # `channel_levels` works in the channel's raw unit; scaled to the display unit like the values.
+            self._full_level = {c: channel_levels(profiles, c) * FEATURE_DISPLAY[c][1] for c in channels}
             self._level = {c: self._full_level[c][keep] for c in self._channels}
             # Precompute one datapoint per run (segment/defect) for the RUN_FEATURES, from the FULL profile
-            # list (idle-exclusion + decimation break run contiguity). Also keep the full channel arrays +
-            # idle mask so each run's channel level(s) can be looked up per active channel.
-            self._build_run_table(profiles, channels)
+            # list (the printing filter + decimation break run contiguity). Also keep the full channel arrays
+            # + printing mask so each run's channel level(s) can be looked up per active channel.
+            self._build_run_table(profiles, channels, printing)
 
-        logger.info("Feature-vs-PLC (%s): %d non-idle profiles (step %d), %d x-options, %d y-options",
+        logger.info("Feature-vs-PLC (%s): %d printing profiles (step %d), %d x-options, %d y-options",
                     kind, len(profs), profile_step, len(self._x_options), len(self._y_options))
         self._build_figure()
         self._render()
 
-    def _build_run_table(self, profiles: list[profileData], channels: tuple[str, ...]) -> None:
+    def _build_run_table(self, profiles: list[profileData], channels: tuple[str, ...],
+                         printing: np.ndarray) -> None:
         """Precompute per-run datapoints for the RUN_FEATURES and the full-list lookups they need.
 
         Builds `self._runs = {"segment": [...], "defect": [...]}` where each entry is
         `(idx, length_mm, {feature: display_value})`; `self._full_chan` (full channel arrays) and
-        `self._full_idle` (rollerbandSpeed == 0). Also overwrites each run feature's normalisation scale
-        with one derived from its per-run values (≤ 0.5 m), so the overlay 0-1 mapping matches the plot.
+        `self._full_printing` (the `printing_mask` over the full list). Also overwrites each run feature's
+        normalisation scale with one derived from its per-run values (≤ 0.5 m), so the overlay 0-1 mapping
+        matches the plot.
         """
         seg = _segment_mask(profiles)  # cleaned isSegment — segments vs defect gaps
         self._full_chan = {c: _feature_values(profiles, c) for c in channels}
-        self._full_idle = np.array([p.rollerbandSpeed == self._idle_speed for p in profiles])
+        self._full_printing = printing
         self._runs = {"segment": [], "defect": []}
         for kind_key, mask, feats in (("segment", seg, SEGMENT_FEATURES), ("defect", ~seg, DEFECT_FEATURES)):
             length_field = "segmentLength" if kind_key == "segment" else "defectLength"
@@ -232,8 +240,8 @@ class FeaturePlcPlot:
                 float(np.percentile(values, 75)))
 
     def _levels(self, channel: str) -> np.ndarray:
-        """The channel's fixed set of x-axis levels: the sorted distinct values it is HELD at while not idle
-        (transients — ramp steps, blips — are no level; see `plateau_levels`)."""
+        """The channel's fixed set of x-axis levels: the sorted distinct values it is HELD at over the printing
+        profiles (transients — ramp steps, blips — are no level; see `plateau_levels`)."""
         lv = self._level[channel]
         return np.unique(lv[np.isfinite(lv)])
 
@@ -241,12 +249,12 @@ class FeaturePlcPlot:
         """Per-run datapoints of a RUN_FEATURE grouped by the active channel's level.
 
         Returns `(per_level, counts)` mapping level -> list of per-run values / surviving-run count.
-        A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one non-idle level
-        of `channel`, touches a transient of it, or is entirely idle — so each surviving run sits at
-        exactly one level.
+        A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one level of `channel`
+        over its printing profiles, touches a transient of it, or has no printing profile with channel
+        data — so each surviving run sits at exactly one level.
         """
         bucket = "segment" if feature in SEGMENT_FEATURES else "defect"
-        chan, level, idle = self._full_chan[channel], self._full_level[channel], self._full_idle
+        chan, level, printing = self._full_chan[channel], self._full_level[channel], self._full_printing
         per_level: dict[float, list[float]] = {}
         counts: dict[float, int] = {}
         for idx, length_mm, values in self._runs[bucket]:
@@ -254,11 +262,11 @@ class FeaturePlcPlot:
                 continue
             if not np.isfinite(values[feature]):  # this feature is absent on this run (e.g. no rupture) -> skip
                 continue
-            ch = level[idx][~idle[idx] & np.isfinite(chan[idx])]  # the run's non-idle profiles with channel data
-            if not np.all(np.isfinite(ch)):  # part of the run was scanned during a transient of the channel
+            ch = level[idx][printing[idx] & np.isfinite(chan[idx])]  # the run's printing profiles with channel data
+            if not np.all(np.isfinite(ch)):  # part of the run belongs to a transient of the channel
                 continue
             lv = np.unique(ch)
-            if lv.size != 1:  # straddles >1 level, or entirely idle
+            if lv.size != 1:  # straddles >1 level, or no printing profile with channel data
                 continue
             key = float(lv[0])
             per_level.setdefault(key, []).append(values[feature])
@@ -621,11 +629,13 @@ def plot_feature_plc_trends(profiles: list[profileData], kind: str,
     can be x or y — feature-vs-channel, channel-vs-channel, or feature-vs-feature. One subject shown on y
     -> the rich single view in real units with a Spearman r; two or more -> normalised 0-1 trend lines
     with each subject's r in the legend. A median/mean toggle sets the central statistic (median+IQR or
-    mean+std); the stepwise view also has a box/violin shape toggle. Idle profiles
-    (`rollerbandSpeed == idle_speed`) are excluded. In the stepwise view a level is a value the channel is
-    HELD at (`profileProcessingAlgorithms.plateau_levels`): values passed through in under
-    `MIN_LEVEL_DWELL_S` (the steps of a ramp-down, a blip) are no level, profiles scanned then are left
-    out, and a segment / defect touching one is dropped like a run that spans two levels.
+    mean+std); the stepwise view also has a box/violin shape toggle. Only printing profiles are used
+    (`profileProcessingAlgorithms.printing_mask`: belt moving at the scan, mortar pump on at the
+    deposition). In the stepwise view a level is a value the channel is HELD at
+    (`profileProcessingAlgorithms.plateau_levels`): values passed through in under `MIN_LEVEL_DWELL_S` (the
+    steps of a ramp-down, a blip) are no level, profiles of such a stretch are left out, and a segment /
+    defect touching one is dropped like a run that spans two levels. The belt speed is offered at the
+    deposition (`depositionSpeed`, the default x) and at the scan (`rollerbandSpeed`).
 
     Args:
         profiles: processed, PLC-joined profiles (need `rollerbandSpeed` + the channels).
@@ -639,7 +649,7 @@ def plot_feature_plc_trends(profiles: list[profileData], kind: str,
         initial_feature: the subject shown first on y.
         initial_channel: the subject shown first on x (defaults to the first offered x option; in the
             continuous kind this may be a feature or a channel).
-        profile_step: use every Nth non-idle profile (decimation for responsiveness).
+        profile_step: use every Nth printing profile (decimation for responsiveness).
         idle_speed: `rollerbandSpeed` value treated as idle/stopped and excluded.
         show: call `plt.show()` before returning (set False for headless use).
 

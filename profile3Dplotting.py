@@ -80,6 +80,10 @@ FEATURE_DISPLAY = {
     # between them shows the stretch after each speed change where the two differ (= isSpeedTransition).
     "depositionSpeed": ("rollerbandSpeed", 1.0, "m/s"),
     "mortarPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
+    # depositionPumpFlow = the mortar pump flow when the cross-section left the nozzle (colour group shared
+    # with the scan-time mortarPumpFlow). 0 marks the run-out tail laid down after pump-off, which the
+    # per-speed statistics leave out (profileProcessingAlgorithms.printing_mask).
+    "depositionPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
     "viscoPump1_VMAflow": ("viscoPump1_VMAflow", 1.0, "mL/min"),
     "viscoPump2_AcceleratorFlow": ("viscoPump2_AcceleratorFlow", 1.0, "mL/min"),
 }
@@ -221,7 +225,7 @@ _PLC_LABEL: dict[str, str] = {
     "rollerbandHeight": "rbHeight", "rollerbandSpeed": "rbSpeed", "viscoPump1_VMAflow": "visco1",
     "viscoPump2_AcceleratorFlow": "visco2", "pipePressureDifference": "pPipeDiff",
     "flowVelocity": "flowVel", "conveyorExtrusionVelocityDifference": "conv-extrVel",
-    "depositionSpeed": "depSpeed", "isSpeedTransition": "speedTrans",
+    "depositionSpeed": "depSpeed", "isSpeedTransition": "speedTrans", "depositionPumpFlow": "depFlow",
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
 _SELECTOR_CHAR_PX = 11  # approx px per character (button labels, font 10) for sizing each row's button pitch

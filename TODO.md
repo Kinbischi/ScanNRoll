@@ -23,24 +23,28 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
 ## Multi-material extension (in progress — 2026-09-30 clay/water/VMA campaign)
 
 Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading the new captures (centre
-sensor selection, PLC columns by name, PLC clock-offset estimate) and the shared speed-level definition
-(`plateau_levels`). Open items found along the way:
+sensor selection, PLC columns by name, PLC clock-offset estimate), the shared speed-level definition
+(`plateau_levels`), and the deposition speed (stored per profile; the per-speed plots group by it and use
+printing profiles only). Next: loading several runs together, the heat-map run switch, and "compare by
+material / run" in the 2D plots. Open items found along the way:
 
-- [ ] **Switch the per-speed plots to the deposition speed (next part of the deposition step).**
-      `featureRates`, the stepwise `featurePlcTrends` and `featureProportion` still group by the scan-time
-      `rollerbandSpeed`; 12–19 % of a run's profiles sit in a speed transition and are attributed to the
-      wrong speed. Group by `depositionSpeed` instead (levels via `plateau_levels`), keeping the scan-time
-      speed for lengths and for the idle test (a standing belt shows the same cross-section over and over).
-      This changes the May per-speed numbers by design → new regression baseline.
-- [ ] **Pump-off tail: decide with that switch.** Material scanned while the belt moves but laid down after
-      the mortar pump was switched off (`depositionPumpFlow == 0`) is the run-out tail: 0–6 s per run, on the
-      last speed level. Leaving it out brings that level's mass balance in line with the others (Exp1Good
-      0.22 m/s: 90 % → 105 % of the pump flow; May Exp1 0.16 m/s: 88 % → 95 %; Exp1Ok 0.16 m/s: 99 % →
-      104 %). The pump state at SCAN time is the wrong criterion (in Exp3Good3Inverse it would discard
-      exactly the profiles showing the real 0.07 m/s bead). Proposed rule: a profile counts as printing only
-      if the pump was on when it was deposited.
-- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median speed per segment, rounded to 2
-      decimals, idle not excluded). Move it to `plateau_levels` when it is made run-aware.
+- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median scan-time speed per segment, rounded
+      to 2 decimals, idle not excluded). Move it to the deposition speed + `channel_levels` +
+      `printing_mask` when it is made run-aware.
+- [ ] **The derived velocity channels still pair the bead with the scan-time machine state.**
+      `flowVelocity` and `conveyorExtrusionVelocityDifference` (`profileData` properties) are computed from
+      the scan-time `rollerbandSpeed` and pump flows, so in the 0.5 m after a speed change they compare the
+      bead with a belt speed it was not laid down at. A deposition-time version would be `depositionSpeed`
+      minus the flow velocity from `depositionPumpFlow`.
+- [ ] **The other stepwise channels are still read at scan time.** `printHeadMixxingSpeed` and the two
+      viscotec pump flows are constant in every run so far, so it makes no difference yet. A run that steps
+      one of them needs the same treatment as the belt speed (`depositionTime` gives the moment a
+      cross-section left the nozzle; what was mixed in upstream acts even earlier).
+- [ ] **A plateau that began before a capture's first deposition reading is judged by its observed part.**
+      `deposition_levels` knows the belt-speed log only from the first deposition reading to the last scan.
+      If the speed changes within the first 5 s after that first reading, the material laid down before
+      the change counts as a transient even when the machine had held that speed for long. Not seen in the
+      ten runs so far (every capture starts inside a long plateau or with the belt standing).
 
 - [ ] **Why did the belt keep moving ~2 s after the logged stop in May?** With May's hand-measured 564 s
       (which the bead delay confirms: 0.50 m / 0.54 m against the measured 0.5 m) the profiles freeze 2.11 s
@@ -79,6 +83,9 @@ sensor selection, PLC columns by name, PLC clock-offset estimate) and the shared
         September but 85–93 % in May (56 % at 0.02 m/s) — unexplained.
       - *Segment lengths* are ~85 mm (median) in every September run against 113 mm in May; none falls in
         the 500–600 mm band between the plot cut-off and the continuous-filament cut-off.
+      - *Single levels with an odd throughput (grouped by deposition speed):* Exp2Good1 0.22 m/s 15 % of
+        the pump flow (the almost empty plateau), Exp3Good1 0.22 m/s 67 %, Exp3Good3Inverse 0.11 m/s 81 %,
+        Exp2Good2 0.16 / 0.19 m/s 121 % / 127 %; every other September level sits at 100–114 %.
 - [ ] **The floor/filament tuning cell in `dataAnalysis.py` is out of date** (its default values differ from
       the pipeline's constants and a comment still quotes the old "20 / 5"). Bring it in line before
       using it to retune anything.

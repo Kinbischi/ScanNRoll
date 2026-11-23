@@ -69,7 +69,7 @@ Python/
 ├── featureComparison.py                  # ACTIVE  matplotlib 2D feature-vs-time comparison plot
 ├── featurePlcTrends.py                   # ACTIVE  matplotlib 2D feature-vs-PLC correlation plot (two cells: stepwise box/violin, continuous density+trend)
 ├── featureProportion.py                  # ACTIVE  matplotlib 2D per-segment proportionality scatter (product-of-powers axes, y=k·x + log-log exponent)
-├── featureRates.py                       # ACTIVE  matplotlib 2D per-rollerband-speed pooled-rate bars (RATE_METRICS registry: neckRate / breakRate / ruptureFraction)
+├── featureRates.py                       # ACTIVE  matplotlib 2D per-belt-speed pooled-rate bars, grouped by the speed at deposition or at the scan (RATE_METRICS registry: neckRate / breakRate / ruptureFraction)
 ├── exportSegmentAreas.py                 # ACTIVE  export each KEPT segment's areaShoelace series (+capture time) to CSV, one file per belt speed
 ├── printPathFromObj.py                   # SIDE PROJECT (experimental, standalone)  reconstruct print path from a Rhino OBJ mesh + clad it with profiles (numpy+pyvista; off the pipeline)
 ├── VideoEditing/zoomInsert/              # SIDE PROJECT (video editing)  zoom insert + smoother effects for the presentation video (see VideoEditing/README.md; videos + work/ git-ignored)

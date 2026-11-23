@@ -8,6 +8,47 @@ This project does not yet use formal version numbers; changes accumulate under
 
 ## [Unreleased]
 
+### Changed
+- **The per-speed plots group by the deposition speed and use printing profiles only — fourth code step
+  of the multi-material extension, part b (`profileProcessingAlgorithms.py`, `featureRates.py`,
+  `featurePlcTrends.py`, `featureProportion.py`, `plcData.py`, `profilePointsClass.py`,
+  `profile3Dplotting.py`, `dataAnalysis.py`, `regressionCheck.py`).** A rule change for every run, May
+  included; the per-speed numbers change by design and the regression baseline was re-saved.
+  - *Grouping.* `featureRates`, the stepwise `featurePlcTrends` and `featureProportion` attribute each
+    profile to the belt speed its cross-section was laid down at (`depositionSpeed`) instead of the speed
+    while it was scanned. The scan-time speed stays selectable in each plot for comparison: a new
+    "belt speed at: deposition / scan" radio in the rates plot (`featureRates.SPEED_BASES`), the
+    `rollerbandSpeed` channel in the stepwise plot (`depositionSpeed` is the new first channel) and the
+    `rollerbandSpeed` subject in the proportionality plot (default y-term and point colour are now
+    `depositionSpeed`). Lengths and profile spacing keep using the scan-time speed.
+  - *Printing profiles only* — new `profileProcessingAlgorithms.printing_mask`, replacing the three
+    plots' own idle tests: the belt was moving when the profile was scanned **and** the mortar pump was on
+    when its cross-section was deposited (`depositionPumpFlow` > `PUMP_OFF_FLOW`). This leaves out the
+    run-out tail laid down after pump-off (0–961 profiles per September run, 606–2,507 per May run). It
+    also applies to the continuous feature-vs-PLC plot.
+  - *Speed levels by the machine's dwell* — new `deposition_levels` and `channel_levels` (the plots' one
+    entry point). A deposition-speed level is judged on the belt-speed log itself, as far as the profiles
+    know it (their scan readings and deposition readings merged by time), so that neither the time the
+    material spends under the sensor nor the part of a plateau that was scanned decides. Needed for
+    Exp3Good3Inverse, where only the first 4 s of the closing 11 s plateau at 0.07 m/s reached the sensor.
+  - *New stored field `depositionTime`* (when the cross-section left the nozzle, on the `arrivalTime`
+    clock), written by `join_plc_to_profiles`. **Needs a reprocess** — done for all ten runs (the three
+    May runs and the seven W/C 1.375 September runs); an older cache loads with the field empty. Nothing
+    else in the caches changed: the column had first been added to the existing caches in place, and the
+    reprocessed files are identical to those in every dataset and attribute.
+  - *Heat map / other plots.* `depositionPumpFlow` is offered next to `depositionSpeed` (button
+    `depFlow`, colour range shared with `mortarPumpFlow`): 0 marks the run-out tail the statistics leave
+    out.
+  - *Effect.* 10–19 % of the on-level profiles of a speed-sweep run move to another level. Throughput per
+    level (mean area × level speed, % of the pump flow): Exp1Good 102–116 % → 100–105 %, May Exp1
+    56–108 % → 77–95 %. May Exp1 at 0.02 m/s: median area 390 → 732 mm² (IQR 349 → 93); Exp3Good3Inverse
+    at 0.07 m/s: 193 → 248 mm², matching the other runs. May Exp1 necks move from 0.06 m/s (6 → 2) to
+    0.04 m/s (14 → 17) and 0.02 m/s (6 → 7). Grouped by the scan-time speed, May Exp1 gives the previous
+    numbers except where the pump-off tail was counted (break rate at 0.16 m/s 4.50 → 4.84 breaks/m). The
+    0.01 m/s "level" of May Exp2 / Exp3 (belt crawling at the end, pump off) is gone. See ARCHITECTURE.md
+    §4.1 ("Deposition speed").
+  - New `tests/test_printing.py` (6 tests); 31 tests in total.
+
 ### Added
 - **Deposition speed: the belt speed that shaped the scanned cross-section — fourth code step of the
   multi-material extension, part a (`plcData.py`, `profilePointsClass.py`, `profile3Dplotting.py`,

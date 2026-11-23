@@ -86,9 +86,10 @@ class profileData:
     # --- Machine state when this cross-section was DEPOSITED (see plcData.join_plc_to_profiles) ---
     # The sensor sits downstream of the nozzle, so what it scans left the nozzle some belt travel earlier.
     # The channels above are the machine state at SCAN time (rollerbandSpeed then gives the spacing between
-    # profiles); these two are the state at the moment the scanned material was laid down, which is what
+    # profiles); these are the moment the scanned material was laid down and the state then, which is what
     # shaped it. None where the PLC log does not reach back that far.
-    depositionSpeed: Optional[float] = None      # belt speed (m/s) when this cross-section left the nozzle
+    depositionTime: Optional[float] = None       # when this cross-section left the nozzle (Unix s, same clock as arrivalTime)
+    depositionSpeed: Optional[float] = None      # belt speed (m/s) at that moment
     depositionPumpFlow: Optional[float] = None   # mortar pump flow (L/min) at that moment
 
     @property

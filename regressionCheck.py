@@ -56,14 +56,15 @@ def _summary(values: "np.ndarray | list[float]") -> list[float]:
 def plot_numbers(profiles: list[profileData]) -> dict:
     """The numbers behind the three aggregating 2D plots (rates, stepwise feature-vs-PLC, proportionality).
 
-    Returns a JSON-serialisable nested dict: `rates[metric][level] = [value, n]`,
+    Returns a JSON-serialisable nested dict: `rates[speed basis][metric][level] = [value, n]`,
     `stepwise[channel][feature][level] = [count, median, mean]`, `proportion[subject] = [count, median, mean]`.
     """
     out: dict = {"rates": {}, "stepwise": {}, "proportion": {}}
 
     rates = FeatureRatePlot(profiles)
-    for name, result in rates._results.items():
-        out["rates"][name] = {f"{lv:g}": [float(val), float(n)] for lv, (val, n) in result.items()}
+    for basis, results in rates._results.items():  # belt speed at the deposition / at the scan
+        out["rates"][basis] = {name: {f"{lv:g}": [float(val), float(n)] for lv, (val, n) in result.items()}
+                               for name, result in results.items()}
 
     stepwise = FeaturePlcPlot(profiles, kind="stepwise", features=PLC_FEATURES, profile_step=1)
     for channel in stepwise._channels:
