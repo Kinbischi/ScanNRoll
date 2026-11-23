@@ -9,6 +9,21 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **One shared definition of a "speed level" — third code step of the multi-material extension
+  (`profileProcessingAlgorithms.py`, `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`).**
+  New pure `plateau_levels(values, times, min_dwell_s=MIN_LEVEL_DWELL_S)`: a stepwise channel's value is
+  a level only where it is held for at least 5 s (measured: transients last at most 1.7 s, the shortest
+  real plateau 10.6 s); shorter stretches — the 0.01 m/s steps of the ramp-down that ends several
+  2026-09-30 runs, momentary blips — are NaN and belong to no level. Plus `profile_times` (the per-profile
+  clock, factored out of `profile_advance_distances`) and one `IDLE_SPEED` (it was defined three times).
+  `featureRates` and the stepwise `featurePlcTrends` now take every profile's level from it instead of
+  rounding the raw speed (to 4 and 6 decimals respectively): transient profiles add to no bar / box, a
+  segment or defect touching a transient is dropped in the stepwise view like one spanning two levels,
+  and the stepwise Spearman r is computed on the levels. Before, Exp1Good showed 22 "speed levels" in the
+  rates plot (a 47 breaks/m bar from a 0.1 s blip among them); now every run shows exactly its logged
+  plateaus (Exp1Good 0.07 / 0.1 / 0.13 / 0.16 / 0.19 / 0.22). Behaviour-preserving for May Exp1 (no
+  transients there; plot numbers identical, `regressionCheck.py`). New `tests/test_levels.py` (6 tests).
+  `exportSegmentAreas.py` keeps its own per-segment median speed (2-decimal file names) for now.
 - **Reading the 2026-09-30 captures — second step of the multi-material extension (`profileLoading.py`,
   `plcData.py`, `profileProcessing.py`, `tests/`).** The September runs can now be processed; the May runs
   go through the same code unchanged.

@@ -68,7 +68,7 @@ def plot_numbers(profiles: list[profileData]) -> dict:
     stepwise = FeaturePlcPlot(profiles, kind="stepwise", features=PLC_FEATURES, profile_step=1)
     for channel in stepwise._channels:
         levels = stepwise._levels(channel)
-        xr = np.round(stepwise._chan[channel], 6)
+        xr = stepwise._level[channel]  # each shown profile's level of the channel (NaN on a transient)
         per_feature: dict = {}
         for feature in stepwise._features:
             if feature in RUN_FEATURES:  # one value per segment / defect run

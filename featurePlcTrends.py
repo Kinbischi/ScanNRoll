@@ -34,12 +34,13 @@ from scipy.stats import spearmanr
 
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
-from profileProcessingAlgorithms import _contiguous_runs, _segment_mask  # runs + cleaned segment membership
+from profileProcessingAlgorithms import (  # idle convention, runs + cleaned segment membership, speed levels
+    IDLE_SPEED, _contiguous_runs, _segment_mask, plateau_levels, profile_times,
+)
 from profilePointsClass import profileData
 
 logger = logging.getLogger(__name__)
 
-IDLE_SPEED = 0.0            # rollerbandSpeed value meaning "machine stopped" — excluded before plotting
 N_TREND_BINS = 20          # quantile bins for the continuous median-per-bin trend line
 CLIP_PERCENTILE = (1.0, 99.0)  # robust range mapped to 0-1 for the normalised multi-feature overlay
 
@@ -111,12 +112,16 @@ class FeaturePlcPlot:
         if initial_feature not in features:
             raise ValueError(f"initial_feature {initial_feature!r} not in {features}")
 
-        # exclude idle (machine stopped) so averages/trends reflect actual printing
-        kept = [p for p in profiles if p.rollerbandSpeed is not None and p.rollerbandSpeed != idle_speed]
-        if not kept:
+        # exclude idle (machine stopped) so averages/trends reflect actual printing; `keep` indexes the
+        # shown profiles within the full list (per-profile level arrays are built on the full list, below)
+        keep = np.flatnonzero([p.rollerbandSpeed is not None and p.rollerbandSpeed != idle_speed
+                               for p in profiles])
+        if keep.size == 0:
             raise ValueError("no non-idle profiles (all rollerbandSpeed == idle_speed or missing)")
-        profs = kept[::profile_step]
+        keep = keep[::profile_step]
+        profs = [profiles[int(i)] for i in keep]
 
+        self._idle_speed = idle_speed
         self._kind = kind
         self._stat = "median"
         self._shape = "box"
@@ -151,6 +156,12 @@ class FeaturePlcPlot:
             self._x_options = tuple(self._channels)
             self._channel = initial_channel if initial_channel in self._chan else self._channels[0]
             self._visible = {f: (f == initial_feature) for f in self._features}
+            # Each profile's LEVEL of every channel: its value where the channel is held, NaN on a transient
+            # (a ramp step / blip held for less than MIN_LEVEL_DWELL_S), which belongs to no level. Built on
+            # the FULL profile list — dwell times need the uninterrupted sequence — then cut to the shown set.
+            times = profile_times(profiles)
+            self._full_level = {c: plateau_levels(_feature_values(profiles, c), times) for c in channels}
+            self._level = {c: self._full_level[c][keep] for c in self._channels}
             # Precompute one datapoint per run (segment/defect) for the RUN_FEATURES, from the FULL profile
             # list (idle-exclusion + decimation break run contiguity). Also keep the full channel arrays +
             # idle mask so each run's channel level(s) can be looked up per active channel.
@@ -171,7 +182,7 @@ class FeaturePlcPlot:
         """
         seg = _segment_mask(profiles)  # cleaned isSegment — segments vs defect gaps
         self._full_chan = {c: _feature_values(profiles, c) for c in channels}
-        self._full_idle = np.array([p.rollerbandSpeed == IDLE_SPEED for p in profiles])
+        self._full_idle = np.array([p.rollerbandSpeed == self._idle_speed for p in profiles])
         self._runs = {"segment": [], "defect": []}
         for kind_key, mask, feats in (("segment", seg, SEGMENT_FEATURES), ("defect", ~seg, DEFECT_FEATURES)):
             length_field = "segmentLength" if kind_key == "segment" else "defectLength"
@@ -221,19 +232,21 @@ class FeaturePlcPlot:
                 float(np.percentile(values, 75)))
 
     def _levels(self, channel: str) -> np.ndarray:
-        """The channel's fixed set of x-axis levels: its sorted distinct non-idle values."""
-        v = self._chan[channel]
-        return np.unique(np.round(v[np.isfinite(v)], 6))
+        """The channel's fixed set of x-axis levels: the sorted distinct values it is HELD at while not idle
+        (transients — ramp steps, blips — are no level; see `plateau_levels`)."""
+        lv = self._level[channel]
+        return np.unique(lv[np.isfinite(lv)])
 
     def _run_level_values(self, feature: str, channel: str) -> tuple[dict, dict]:
         """Per-run datapoints of a RUN_FEATURE grouped by the active channel's level.
 
         Returns `(per_level, counts)` mapping level -> list of per-run values / surviving-run count.
-        A run is dropped if it is longer than `MAX_RUN_LENGTH_MM` or spans more than one non-idle level
-        of `channel` (or is entirely idle) — so each surviving run sits at exactly one level.
+        A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one non-idle level
+        of `channel`, touches a transient of it, or is entirely idle — so each surviving run sits at
+        exactly one level.
         """
         bucket = "segment" if feature in SEGMENT_FEATURES else "defect"
-        chan, idle = self._full_chan[channel], self._full_idle
+        chan, level, idle = self._full_chan[channel], self._full_level[channel], self._full_idle
         per_level: dict[float, list[float]] = {}
         counts: dict[float, int] = {}
         for idx, length_mm, values in self._runs[bucket]:
@@ -241,8 +254,9 @@ class FeaturePlcPlot:
                 continue
             if not np.isfinite(values[feature]):  # this feature is absent on this run (e.g. no rupture) -> skip
                 continue
-            ch = np.round(chan[idx], 6)
-            ch = ch[~idle[idx] & np.isfinite(ch)]
+            ch = level[idx][~idle[idx] & np.isfinite(chan[idx])]  # the run's non-idle profiles with channel data
+            if not np.all(np.isfinite(ch)):  # part of the run was scanned during a transient of the channel
+                continue
             lv = np.unique(ch)
             if lv.size != 1:  # straddles >1 level, or entirely idle
                 continue
@@ -411,8 +425,9 @@ class FeaturePlcPlot:
         self.cax.clear()
         self.cax.set_visible(False)
         channel = self._channel
-        # x from the active x key: a channel array (stepwise) or any subject's values (continuous)
-        x = self._chan[channel] if self._kind == "stepwise" else self._phys[channel]
+        # x from the active x key: the channel's per-profile LEVEL (stepwise; NaN on a transient, so those
+        # profiles drop out of the per-level groups and the correlation) or any subject's values (continuous)
+        x = self._level[channel] if self._kind == "stepwise" else self._phys[channel]
         visible = [f for f in self._features if self._visible[f]]
 
         if not visible:
@@ -434,7 +449,7 @@ class FeaturePlcPlot:
         box/violin with n= counts (run features). Several: normalised central+/-band lines. The x-axis is
         fixed to the channel's full level set regardless of which levels actually have a datapoint."""
         channel = self._channel
-        xr = np.round(x, 6)
+        xr = x  # already the per-profile level (rounded; NaN where the channel was not on a level)
         levels = self._levels(channel)
         if len(visible) == 1:
             f = visible[0]
@@ -517,7 +532,7 @@ class FeaturePlcPlot:
             xs = np.array([lv for lv, vals in per_level.items() for _ in vals])
             ys = np.array([v for vals in per_level.values() for v in vals])
             return self._spearman(xs, ys)
-        return self._spearman(self._chan[channel], self._phys[feature])
+        return self._spearman(self._level[channel], self._phys[feature])
 
     def _step_legend_label(self, feature: str, channel: str) -> str:
         """Overlay legend entry for the stepwise view: feature + its (run-aware) Spearman r."""
@@ -607,7 +622,10 @@ def plot_feature_plc_trends(profiles: list[profileData], kind: str,
     -> the rich single view in real units with a Spearman r; two or more -> normalised 0-1 trend lines
     with each subject's r in the legend. A median/mean toggle sets the central statistic (median+IQR or
     mean+std); the stepwise view also has a box/violin shape toggle. Idle profiles
-    (`rollerbandSpeed == idle_speed`) are excluded.
+    (`rollerbandSpeed == idle_speed`) are excluded. In the stepwise view a level is a value the channel is
+    HELD at (`profileProcessingAlgorithms.plateau_levels`): values passed through in under
+    `MIN_LEVEL_DWELL_S` (the steps of a ramp-down, a blip) are no level, profiles scanned then are left
+    out, and a segment / defect touching one is dropped like a run that spans two levels.
 
     Args:
         profiles: processed, PLC-joined profiles (need `rollerbandSpeed` + the channels).

@@ -208,6 +208,60 @@ MIN_SEGMENT_LENGTH_MM = 10.0   # filament segments shorter than this (after brid
 # above the next (454 mm), so 600 mm cleanly splits them off. The old features (length/volume) keep all runs.
 MAX_SEGMENT_LENGTH_MM = 600.0
 
+# Speed levels (plateau_levels): the belt speed is set in steps, and results are compared per step.
+IDLE_SPEED = 0.0          # rollerbandSpeed (m/s) meaning "machine stopped" — excluded from per-speed statistics
+MIN_LEVEL_DWELL_S = 5.0   # a stepwise channel's value held for less than this (s) is a transient (a ramp step, a
+                          # blip), not a level. Measured: transients last <= 1.7 s, the shortest real plateau 10.6 s
+LEVEL_DECIMALS = 6        # rounding that groups a stepwise channel's values into levels
+
+
+def profile_times(profiles: list[profileData]) -> np.ndarray:
+    """Per-profile time (s) for inter-profile intervals: the sensor clock (`sensorTime`, monotonic and
+    low-jitter), or the capture-PC clock (`arrivalTime`) when no profile carries a sensor time (e.g. an old
+    cache). NaN where a profile has neither; all NaN when the list has no clock at all."""
+    t = np.array([p.sensorTime if p.sensorTime is not None else np.nan for p in profiles], float)
+    if not np.any(np.isfinite(t)):  # no sensor clock (e.g. old cache) -> capture-PC clock
+        t = np.array([p.arrivalTime if p.arrivalTime is not None else np.nan for p in profiles], float)
+    return t
+
+
+def plateau_levels(values: np.ndarray, times: np.ndarray, min_dwell_s: float = MIN_LEVEL_DWELL_S,
+                   decimals: int = LEVEL_DECIMALS) -> np.ndarray:
+    """Per-sample LEVEL of a stepwise channel (e.g. the belt speed): its value where it is held, NaN elsewhere.
+
+    The samples must be consecutive in time (one capture, in order). A stretch of equal values (rounded to
+    `decimals`) is a level only if it lasts at least `min_dwell_s` from its first to its last sample; shorter
+    stretches — the steps of a ramp-down, a momentary blip — and missing values give NaN, so they belong to
+    no level. Without any clock (`times` all NaN) every stretch counts as a level.
+
+    Args:
+        values: the channel per sample (same unit as the returned levels).
+        times: the sample times in seconds (see `profile_times`).
+
+    Returns:
+        Array like `values`: the rounded value on a level, NaN on a transient or a missing value.
+    """
+    v = np.round(np.asarray(values, dtype=float), decimals)
+    t = np.asarray(times, dtype=float)
+    levels = np.full(v.shape, np.nan)
+    n = v.shape[0]
+    if n == 0:
+        return levels
+    have_clock = bool(np.isfinite(t).any())
+    new_stretch = np.ones(n, dtype=bool)
+    new_stretch[1:] = v[1:] != v[:-1]  # NaN != NaN, so every missing value is a stretch of its own
+    starts = np.flatnonzero(new_stretch)
+    for a, b in zip(starts, np.append(starts[1:], n)):
+        if not np.isfinite(v[a]):
+            continue
+        if have_clock:
+            span = t[a:b][np.isfinite(t[a:b])]
+            if span.size == 0 or float(span[-1] - span[0]) < min_dwell_s:
+                continue  # held too briefly: a transient, not a level
+        levels[a:b] = v[a]
+    return levels
+
+
 def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
     """Per-profile along-path advance (profile units) from rollerbandSpeed (m/s) x inter-profile dt.
 
@@ -221,9 +275,7 @@ def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
     n = len(profiles)
     if n == 0:
         return np.empty(0)
-    t = np.array([p.sensorTime if p.sensorTime is not None else np.nan for p in profiles], float)
-    if not np.any(np.isfinite(t)):  # no sensor clock (e.g. old cache) -> capture-PC clock
-        t = np.array([p.arrivalTime if p.arrivalTime is not None else np.nan for p in profiles], float)
+    t = profile_times(profiles)
     speed = np.array([p.rollerbandSpeed if p.rollerbandSpeed is not None else np.nan for p in profiles], float)
     if not np.any(np.isfinite(t)) or not np.any(np.isfinite(speed)):
         return np.full(n, UNIFORM_PROFILE_DISTANCE)

@@ -22,8 +22,20 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
 
 ## Multi-material extension (in progress — 2026-09-30 clay/water/VMA campaign)
 
-Step-by-step work; done so far: the run registry (`datasetConfig.py`) and reading the new captures (centre
-sensor selection, PLC columns by name, PLC clock-offset estimate). Open items found along the way:
+Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading the new captures (centre
+sensor selection, PLC columns by name, PLC clock-offset estimate) and the shared speed-level definition
+(`plateau_levels`). Open items found along the way:
+
+- [ ] **Pump-off tail: decide together with the deposition-speed step.** Every run ends with 3–8 s in which
+      the mortar pump is already off while the belt still runs at its last speed (May Exp1: 5.7 s at
+      0.16 m/s); those profiles count as printing. Dropping them by the pump state at SCAN time raises the
+      last level's filament share by 3–6 points and its break rate by 5–8 % (Exp3Good1 +25 %), with the
+      median area unchanged — but it is the wrong criterion: in Exp3Good3Inverse it would discard exactly
+      the profiles that show the real 0.07 m/s bead (238 mm²) and keep the ones still showing the previous
+      speed's bead (185 mm²), because what the sensor scans was laid down ~0.5 m of belt travel earlier.
+      Use the pump state at DEPOSITION time, shifted like the speed.
+- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median speed per segment, rounded to 2
+      decimals, idle not excluded). Move it to `plateau_levels` when it is made run-aware.
 
 - [ ] **Open question: hand-measured vs. automatic PLC clock offset differ by ~2 s.** The pipeline joins
       with the hand measurements (`PLC_OFFSET_S_BY_DAY`: 564 s for 2026-05-28, 657 s for 2026-09-30 —

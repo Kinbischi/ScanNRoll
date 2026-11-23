@@ -28,12 +28,11 @@ from matplotlib.widgets import RadioButtons
 
 from featureComparison import _feature_values  # shared per-profile physical-value helper
 from profile3Dplotting import FEATURE_DISPLAY
-from profileProcessingAlgorithms import _contiguous_runs, _segment_mask
+from profileProcessingAlgorithms import IDLE_SPEED, _contiguous_runs, _segment_mask  # idle = excluded from the medians
 from profilePointsClass import profileData
 
 logger = logging.getLogger(__name__)
 
-IDLE_SPEED = 0.0            # rollerbandSpeed value meaning "machine stopped" — excluded from the medians
 MAX_RUN_LENGTH_MM = 500.0  # drop runs longer than 0.5 m (a continuous filament, not a discrete segment)
 DISABLED = "—"             # term-2 feature entry that switches the second product term off
 _POWERS: tuple[float, ...] = (-1.0, -0.5, 0.5, 1.0, 2.0, 3.0)  # exponent choices offered per term

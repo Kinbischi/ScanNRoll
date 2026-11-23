@@ -7,6 +7,10 @@ sparse events (necks) and for continuous filaments: e.g. the low-speed necks liv
 filaments the stepwise plot filters out, so only a pooled rate surfaces them. It is also distance-normalised
 (per metre), so a 4 m filament and a 0.2 m segment are directly comparable regardless of how much was printed.
 
+A speed level is a speed the belt is HELD at (`profileProcessingAlgorithms.plateau_levels`): the steps of a
+ramp-down or a momentary blip (held for under `MIN_LEVEL_DWELL_S`) are no level, so profiles scanned then add
+to no bar — otherwise every ramp step would become a bar of its own with a rate of "one event / a few mm".
+
 Each metric is a small function in `RATE_METRICS` mapping the shared `_RateContext` to `{speed: (value, n)}`;
 add an entry to extend the plot (a reusable "channel" for any per-speed rate/fraction). Shipped metrics:
 - `neckRate`         necks per metre of filament (pooled from the per-profile `segmentNeck` marker)
@@ -25,13 +29,12 @@ from matplotlib.widgets import RadioButtons
 
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
-    PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, profile_advance_distances,
+    IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, plateau_levels,
+    profile_advance_distances, profile_times,
 )
 
 logger = logging.getLogger(__name__)
 
-IDLE_SPEED = 0.0          # rollerbandSpeed value meaning "machine stopped" — excluded before pooling
-_SPEED_DECIMALS = 4       # rounding used to group profiles/runs into discrete speed levels
 _BAR_COLOUR = "indianred"
 
 
@@ -47,27 +50,30 @@ class _RateContext:
         self.neck = np.array([p.segmentNeck if p.segmentNeck is not None else 0.0 for p in profiles], float)
         self.ruptures = [p.segmentRuptures for p in profiles]    # per-profile broadcast rupture flag (0/1/None)
         self.non_idle = np.isfinite(self.speed) & (self.speed != idle_speed)
-        self.levels = sorted({round(float(s), _SPEED_DECIMALS) for s in self.speed[self.non_idle]})
-
-    def level_of(self, value: float) -> "float | None":
-        """The speed level a value belongs to (rounded), or None if idle / missing."""
-        if not np.isfinite(value) or value == IDLE_SPEED:
-            return None
-        return round(float(value), _SPEED_DECIMALS)
+        # Each profile's speed level: the plateau it was scanned on; NaN while idle or on a transient
+        # (a ramp step / blip held for less than MIN_LEVEL_DWELL_S), which belongs to no level.
+        self.level = plateau_levels(self.speed, profile_times(profiles))
+        self.level[~self.non_idle] = np.nan
+        self.levels = sorted({float(lv) for lv in self.level[np.isfinite(self.level)]})
 
     def length_m(self, mask: "np.ndarray | None" = None) -> "dict[float, float]":
-        """Metres of print at each level, over the non-idle profiles selected by `mask` (default: all)."""
+        """Metres of print at each level, over the on-level profiles selected by `mask` (default: all)."""
         out = {lv: 0.0 for lv in self.levels}
-        sel = self.non_idle if mask is None else (self.non_idle & mask)
+        on_level = np.isfinite(self.level)
+        sel = on_level if mask is None else (on_level & mask)
         for i in np.flatnonzero(sel):
-            out[self.level_of(self.speed[i])] += float(self.dist[i]) * PROFILE_UNITS_TO_MM / 1000.0
+            out[float(self.level[i])] += float(self.dist[i]) * PROFILE_UNITS_TO_MM / 1000.0
         return out
 
     def run_level(self, run: np.ndarray) -> "float | None":
-        """The (median) speed level of a run, over its non-idle profiles; None if the run is entirely idle."""
-        sp = self.speed[run]
-        sp = sp[np.isfinite(sp) & (sp != IDLE_SPEED)]
-        return self.level_of(float(np.median(sp))) if sp.size else None
+        """The speed level a run belongs to: the median level of its on-level profiles. None if the run has
+        none (entirely idle / transient) or is split evenly between two levels (the median is then no level)."""
+        lv = self.level[run]
+        lv = lv[np.isfinite(lv)]
+        if lv.size == 0:
+            return None
+        median = round(float(np.median(lv)), LEVEL_DECIMALS)
+        return median if median in set(lv.tolist()) else None
 
 
 def _neck_rate(ctx: _RateContext) -> "dict[float, tuple[float, int]]":
