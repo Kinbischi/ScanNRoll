@@ -9,6 +9,36 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Heat map: several runs, switched with a run radio — sixth code step of the multi-material extension
+  (`profile3Dplotting.py`, `dataAnalysisSetup.py`, `dataAnalysis.py`).** With several runs in
+  `datasetConfig.ACTIVE_RUNS` the heat-map cell prebuilds every run and shows one at a time; a "run"
+  radio at the bottom right (above the scale buttons) switches between them, keeping the feature, the
+  scale mode, greyed-out categories and the camera. With one run the heat map looks exactly as before.
+  - *Same colours in every run.* Each feature's colour range is the union of the runs' own ranges, so a
+    colour means the same value in every run (rank mode ranks within the run shown). Every run is laid
+    out from the origin, so the runs lie at the same place; the camera frames the largest one. A second
+    title line names the run shown and its material.
+  - *Leaner colour storage (needed to hold several runs).* A point no longer carries one array per
+    feature and per rank: it carries its profile's row number, and the colours are filled from per-profile
+    tables on a switch. One run (Exp1Good): 5 s instead of 13 s to build, about 0.35 GB instead of 1.9 GB;
+    May Exp1 builds in 22 s instead of 67 s. Feature switches take practically the same time as before
+    (67 → 68 ms on the filament cloud, 156 → 173 ms on the all-points cloud). Verified pixel-identical on Exp1Good and May Exp1 (12 screenshots each across features, scale
+    modes, a categorical mask), with identical colour values and ranges; the layer view of the first 3D
+    cell is pixel-identical too.
+  - *Loading.* `plot_feature_heatmap(runs=…)` takes an iterable of runs; new
+    `dataAnalysisSetup.iter_runs()` yields the runs one at a time with their points and keeps nothing, so
+    only one run's points are in memory during the build. `plottingClass()` can now be created without
+    profiles for a heat-map-only window; `plot()` checks that it got the list the path was built for.
+  - *Measured on the seven W/C 1.375 runs at the workbench density.* Built in 50 s; the clouds hold
+    2.6 GB (58 M points). Switching to a run already looked at takes ≈ 80 ms on the filament view and
+    ≈ 270 ms on the all-points view; the first look at a run takes ≈ 150 ms / 700 ms. Drawing adds about
+    0.05 GB per run on the filament view and about 0.3 GB per run looked at with an all-points feature.
+  - *Found on the way.* Appending the run to the feature title made every redraw take 1.2 s (VTK refits
+    that title's font to its length), hence the separate title line. Unchanged labels and the colour bar
+    are no longer re-created on a switch.
+  - New `tests/test_heatmap_runs.py` (5 tests); 42 tests in total.
+
+### Added
 - **Several runs in one list — fifth code step of the multi-material extension (`profilePointsClass.py`,
   `profileProcessingAlgorithms.py`, `profileLoading.py`, `datasetConfig.py`, `dataAnalysisSetup.py`,
   `dataAnalysis.py`, `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`).** Runs of the same

@@ -11,6 +11,7 @@ without the point data. This is NOT a processing module — it only wires up the
 import importlib
 import logging
 import os
+from collections.abc import Iterator
 
 import pyvista as pv
 
@@ -112,6 +113,48 @@ def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
     return _cache["raw"], _cache["processed"]
 
 
+def _run_keys(keys: "tuple[str, ...] | list[str] | None") -> "tuple[str, ...]":
+    """The run keys a multi-run call works on: `keys`, or by default `datasetConfig.ACTIVE_RUNS` — just the
+    `ACTIVE` run when that is empty — re-read from the file (no kernel restart needed after an edit)."""
+    if keys is None:
+        importlib.reload(datasetConfig)  # pick up an edited ACTIVE_RUNS / ACTIVE without restarting the kernel
+        keys = datasetConfig.ACTIVE_RUNS or (datasetConfig.ACTIVE,)
+    keys = tuple(keys)
+    if not keys:
+        raise ValueError("no run keys given")
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"a run is listed twice: {keys}")
+    return keys
+
+
+def iter_runs(keys: "tuple[str, ...] | list[str] | None" = None) -> "Iterator[list]":
+    """Yield the runs one at a time, each as its own tagged list of processed profiles WITH its points.
+
+    For building something run by run — the heat map — without holding every run's points at once: a run
+    with its points takes several hundred MB, and it is only needed while its clouds are built. Nothing is
+    kept between runs. A single run goes through `load()` instead, so it stays cached like before and
+    re-running the cell does not reload it.
+
+    Args:
+        keys: run keys from `datasetConfig.EXPERIMENTS`. Default: `datasetConfig.ACTIVE_RUNS`, or just the
+            `ACTIVE` run when that is empty.
+    """
+    keys = _run_keys(keys)
+    if len(keys) == 1:
+        yield load(keys[0])[1]
+        return
+    for number, key in enumerate(keys, start=1):
+        exp = datasetConfig.get_experiment(key)
+        if _cache.get("key") == exp.key:        # already in memory from load()
+            profiles = _cache["processed"]
+        elif (exp.key, True) in _run_cache:     # already in memory, with points, from load_runs()
+            profiles = _run_cache[(exp.key, True)]
+        else:
+            profiles, _ = _read_run(exp)
+        print(f"Run {number} of {len(keys)}: {exp.key} ({exp.material}), {len(profiles)} processed profiles")
+        yield profiles
+
+
 def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = False,
               force: bool = False) -> list:
     """Load one or several runs as ONE list of processed profiles, for the 2D analysis cells.
@@ -132,15 +175,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
     The runs of the latest call stay cached in-process, so re-running a cell is instant; runs no longer
     asked for are dropped.
     """
-    if keys is None:
-        importlib.reload(datasetConfig)  # pick up an edited ACTIVE_RUNS / ACTIVE without restarting the kernel
-        keys = datasetConfig.ACTIVE_RUNS or (datasetConfig.ACTIVE,)
-    keys = tuple(keys)
-    if not keys:
-        raise ValueError("no run keys given")
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"a run is listed twice: {keys}")
-
+    keys = _run_keys(keys)
     kept: dict = {}
     pooled: list = []
     for key in keys:
@@ -165,7 +200,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 
 # Public workbench surface: what the dataAnalysis cells import from here (data loader + the plot entry points,
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
-__all__ = ["load", "load_runs", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
+__all__ = ["load", "load_runs", "iter_runs", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
            "plot_feature_proportion", "plot_feature_rates", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES",
            "PROPORTION_SUBJECTS", "RATE_METRICS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",

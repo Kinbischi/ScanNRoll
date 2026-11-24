@@ -35,10 +35,10 @@ pl.show()
 
 
 # %% 3D heat-map — colour the cloud by any feature (Geometry / Segment / PLC selector); bodyThinning + segFlags expand to sub-panels, segmentShapeStatus is categorical
-from dataAnalysisSetup import ALL_PLC_COLUMNS, HEATMAP_FEATURES, PROFILE_STEP, POINT_STEP, VOXEL_SIZE, load, profile3Dplotting
-raw, processed = load()
-pl = profile3Dplotting.plottingClass(processed, voxel_size=VOXEL_SIZE)
-pl.plot_feature_heatmap(processed, features=HEATMAP_FEATURES + ALL_PLC_COLUMNS,
+# Several runs (datasetConfig.ACTIVE_RUNS): all prebuilt, ONE shown at a time — switch with the "run" buttons (bottom right).
+from dataAnalysisSetup import ALL_PLC_COLUMNS, HEATMAP_FEATURES, PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs, profile3Dplotting
+pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE)
+pl.plot_feature_heatmap(runs=iter_runs(), features=HEATMAP_FEATURES + ALL_PLC_COLUMNS,  # one run at a time: ACTIVE_RUNS, else the ACTIVE run
                         initial="widthOuter", profile_step=PROFILE_STEP, point_step=POINT_STEP)
 pl.show()
 

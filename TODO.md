@@ -25,14 +25,29 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
 Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading the new captures (centre
 sensor selection, PLC columns by name, PLC clock-offset estimate), the shared speed-level definition
 (`plateau_levels`), the deposition speed (stored per profile; the per-speed plots group by it and use
-printing profiles only), and loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D
-analysis plots pool them). Next: the heat-map run switch, and "compare by material / run" in the 2D
-plots. Open items found along the way:
+printing profiles only), loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D analysis
+plots pool them), and the heat-map run switch (every run prebuilt, one shown at a time). Next: "compare
+by material / run" in the 2D plots. Open items found along the way:
+
+- [ ] **Heat-map memory with many runs.** The seven W/C 1.375 runs at the workbench density hold 2.6 GB
+      of clouds, plus about 0.3 GB of graphics memory for every run looked at with an all-points feature
+      (up to ~4.8 GB if all seven are). The all-points clouds are 85 % of the points and serve 8 of the
+      41 features. Options if this gets tight, cheapest first: thin the points in the cell
+      (`POINT_STEP` / `PROFILE_STEP`); single-precision coordinates (−12 of 44 bytes per point, but
+      ~100 of 1.1 million pixels shift by a shade); build a run's all-points cloud only when one of those
+      features is first selected. Releasing a hidden cloud's graphics resources was tried: it returns
+      only a quarter of that memory and doubles the time to come back.
+- [ ] **The first look at a run in the heat map is not instant** (≈ 150 ms on the filament view, ≈ 700 ms
+      on the all-points view: its buffers are uploaded then); every later switch is. Drawing every run
+      once at start-up would remove it, at the cost of the graphics memory above for all runs.
+- [ ] **Heat-map selector label widths are estimated per character** (`_SELECTOR_CHAR_PX` = 11 px), which
+      is slightly too narrow for labels with wide letters (`mixSpeed` touches its neighbour). The run
+      labels use 13 px; the feature rows were left as they are.
 
 - [ ] **Pooled 2D plots do not tell runs or materials apart yet.** `load_runs` hands the plots one list
       and they pool everything in it, so `ACTIVE_RUNS` should hold runs of one material until the
-      "compare by material / run" switch exists. The feature-vs-time plot and the heat map still take one
-      run (`load()`); they get a run selector / run switch in the next steps.
+      "compare by material / run" switch exists. The feature-vs-time plot still takes one run (`load()`);
+      it gets a run selector in the next step. (The heat map already shows several runs one at a time.)
 - [ ] **A values-only run still costs ~90 MB of RAM** (seven runs: 0.6 GB, 8.5 s), because every profile
       is a Python object with ~60 attributes. Fine for the seven runs; if all 16 registered runs are ever
       loaded at once, a table-shaped (one array per field) representation for the 2D plots would be the

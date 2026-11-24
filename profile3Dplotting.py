@@ -1,10 +1,14 @@
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import cast
 
 import numpy as np
 import pyvista as pv
 from plcData import ALL_PLC_COLUMNS
 from profilePointsClass import profileData
-from profileProcessingAlgorithms import _is_segment, profile_advance_distances
+from profileProcessingAlgorithms import _is_segment, capture_ids, profile_advance_distances
+from vtkmodules.util.numpy_support import numpy_to_vtk
+from vtkmodules.vtkCommonDataModel import vtkCellArray
 from segmentShape import _SECTION_BODY, _SECTION_PEAK, _SECTION_RUPTURE
 
 # Print-path layout (profile units, 1 unit = 0.01 mm), see compute_print_path_and_angle. "snake" folds the long
@@ -106,9 +110,9 @@ _CATEGORICAL_PALETTE = [
     (0.60, 0.31, 0.64), (0.55, 0.34, 0.16), (0.95, 0.80, 0.20), (0.30, 0.75, 0.75),
 ]
 # A categorical feature is shown with a checkbox panel (one toggle per code, coloured to match) in place of
-# the gradient colour bar; unchecking a code greys those points out (remapped to NaN in a companion mask
-# array). Slot j always represents the j-th code, so its fixed button colour = palette[j] for every feature.
-_CATMASK_SUFFIX = "__catmask"
+# the gradient colour bar; unchecking a code greys those points out (its code is replaced by NaN when the
+# colours are filled in). Slot j always represents the j-th code, so its fixed button colour = palette[j]
+# for every feature.
 _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 
 # Heat-map colour-scale modes, cycled live by the scale button (see plottingClass._add_scale_button).
@@ -116,7 +120,13 @@ _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 # squash every smaller value into one end of the colormap. (Ignored for CATEGORICAL_FEATURES.)
 _SCALE_MODES = ("linear", "log", "clip", "rank")
 CLIP_PERCENTILES = (2.0, 98.0)  # "clip" mode maps this percentile range to the colormap (outliers saturate)
-_RANK_SUFFIX = "__rank"          # per-feature companion array holding the [0, 1] dense rank (rank mode)
+
+# How a heat-map cloud stores its colours. Every feature is ONE value per profile, so a point does not carry
+# every feature's value: it carries the row number of its profile, and the scalar being coloured is filled
+# in from that run's per-profile table whenever the feature, the scale mode or the run changes
+# (`plottingClass._fill_values`). That keeps a run's clouds small enough to prebuild several runs.
+_INDEX_ARRAY = "profileIndex"  # per-point array: row of the run's value tables the point belongs to (= its profile)
+_VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now (value, rank or masked category code)
 
 # Heat-map point set per feature: the unified heat-map prebuilds one cloud per distinct point set and
 # swaps the visible one when the active feature changes. These features live on floor/gap profiles (no
@@ -229,6 +239,7 @@ _PLC_LABEL: dict[str, str] = {
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
 _SELECTOR_CHAR_PX = 11  # approx px per character (button labels, font 10) for sizing each row's button pitch
+_RUN_LABEL_CHAR_PX = 13  # px per character reserved for a run label (font 10; run keys are capital-heavy, so wider)
 
 
 def group_by_category(keys: "tuple[str, ...] | list[str]") -> list[tuple[str, list[str]]]:
@@ -248,12 +259,31 @@ def group_by_category(keys: "tuple[str, ...] | list[str]") -> list[tuple[str, li
     return groups
 
 
+@dataclass
+class _HeatmapRun:
+    """One run's prebuilt heat map: its clouds (one per point set, each with its mapper and actor) and the
+    per-profile tables their colours are filled from. Only the active run's actor is visible."""
+    label: str                                    # run key, shown on the run selector ("" for an untagged list)
+    material: str                                 # material label, shown in the title next to the run
+    clouds: dict = field(default_factory=dict)    # point set -> cloud (points + _INDEX_ARRAY + _VALUE_ARRAY)
+    mappers: dict = field(default_factory=dict)   # point set -> the cloud's mapper
+    actors: dict = field(default_factory=dict)    # point set -> the cloud's actor
+    luts: dict = field(default_factory=dict)      # point set -> the mapper's gradient lookup table
+    values: dict = field(default_factory=dict)    # feature -> per-profile value in display units (NaN = unset)
+    ranks: dict = field(default_factory=dict)     # feature -> per-profile dense rank 0-1 among the profiles drawn
+    clim: dict = field(default_factory=dict)      # feature -> {scale mode: [lo, hi] or None}, of this run alone
+    filled: dict = field(default_factory=dict)    # point set -> what its _VALUE_ARRAY holds now (see `_fill_values`)
+
+
 class plottingClass:
-    def __init__(self, profiles: list[profileData], voxel_size: float | None = None, path: str = "snake"):
+    def __init__(self, profiles: "list[profileData] | None" = None, voxel_size: float | None = None,
+                 path: str = "snake"):
         """Build the 3D print path from the profiles' physical along-track advance (see
         profile_advance_distances). `profiles` must be the same list (order/length) later passed to
         `plot()`, so each profile lands at its path point. Prefer the processed (PLC-joined) profiles,
-        which carry `rollerbandSpeed`; without it the layout falls back to a uniform gap.
+        which carry `rollerbandSpeed`; without it the layout falls back to a uniform gap. A list holding
+        several runs lays each run out from the origin. `profiles` may be left out when only the heat map
+        is drawn: `plot_feature_heatmap` lays out every run it is given itself.
 
         `path` picks the layout (PATH_LAYOUTS): "snake" (default) folds the strip into rows joined by U-turns;
         "linear" lays every profile along one straight strip (no segment is bent around a turn, but the strip
@@ -269,16 +299,12 @@ class plottingClass:
             raise ValueError(f"path must be one of {PATH_LAYOUTS}, got {path!r}")
         self.plotter = pv.Plotter(window_size=[1280, 860])  # roomy default so the tall left feature panel fits
         self._voxel_size = voxel_size
-
-        distances = profile_advance_distances(profiles)
         # "linear" = the snake with an endless straight (it never turns): one straight strip along +z
-        straight_length = PATH_STRAIGHT_LENGTH if path == "snake" else np.inf
-        self.pathPoints, self.tiltAngles = compute_print_path_and_angle(distances, straight_length)
-        self.rotation_matrices = [np.array([
-            [np.cos(theta), 0, np.sin(theta)],
-            [0, 1, 0],
-            [-np.sin(theta), 0, np.cos(theta)]
-        ]) for theta in self.tiltAngles]
+        self._straight_length = PATH_STRAIGHT_LENGTH if path == "snake" else np.inf
+        self.pathPoints: list = []          # one path point per profile of `profiles` (empty without profiles)
+        self.rotation_matrices: list = []   # one tilt rotation per profile
+        if profiles is not None:
+            self.pathPoints, self.rotation_matrices = _path_and_rotations(profiles, self._straight_length)
 
     def _maybe_voxel(self, cloud: "pv.DataSet") -> "pv.DataSet":
         """Downsample a point cloud to one point per `self._voxel_size` voxel (off when None).
@@ -342,6 +368,9 @@ class plottingClass:
         Returns the added actor (or a list of actors for the two-colour `flat_colour` case, or None if
         nothing was drawn) so the caller can toggle its visibility, e.g. via `add_layer_toggles`.
         """
+        if len(self.pathPoints) != len(profiles):
+            raise ValueError("plot() needs the plottingClass to be created with the same profile list "
+                             f"(it has a path for {len(self.pathPoints)} profiles, got {len(profiles)})")
         match plotSubject:
             case "profile":
                 if flat_colour is None:
@@ -448,12 +477,22 @@ class plottingClass:
             for a in layer["actors"]:
                 a.SetVisibility(layer["on"] and id(a) not in covered)
 
-    def plot_feature_heatmap(self, profiles: list[profileData],
+    def plot_feature_heatmap(self, profiles: "list[profileData] | None" = None,
                              features: tuple[str, ...] = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace"),
                              initial: str = "widthOuter", cmap: str = "viridis",
-                             point_size: int = 6, profile_step: int = 1, point_step: int = 1) -> None:
+                             point_size: int = 6, profile_step: int = 1, point_step: int = 1,
+                             runs: "Iterable[list[profileData]] | None" = None) -> None:
         """Colour the cloud by a per-profile scalar feature, with a clickable button panel to switch the
         active feature live.
+
+        Give the data either as `profiles` — one list, holding one run or several tagged runs (see
+        `profileProcessingAlgorithms.capture_ids`) — or as `runs`, an iterable yielding one run's list at a
+        time. With `runs` only one run's cross-section points need to be in memory at once: each run is
+        turned into its clouds and then released. With several runs, every run is prebuilt and ONE is shown
+        at a time; a "run" radio (bottom right, above the scale buttons) switches between them at once,
+        keeping the feature, the scale mode and the camera. Each run is laid out from the origin, so the
+        runs sit at the same place, and a colour means the same value in every run: each feature's colour
+        range is the union of the runs' own ranges (rank mode ranks within the run shown).
 
         Each feature's scalar is broadcast to its points (converted to physical units per
         FEATURE_DISPLAY). Features in the same group (width / height / area) share one colour range so
@@ -474,19 +513,24 @@ class plottingClass:
         parent sits in the left panel and, when active, reveals its members as a plain-gradient radio
         sub-panel at the bottom-centre (`_add_member_selector`).
         """
-        self._build_feature_cloud(profiles, features, initial, cmap, point_size, profile_step, point_step)
+        if (profiles is None) == (runs is None):
+            raise ValueError("give the data either as `profiles` (one list) or as `runs` (one list per run)")
+        if runs is None:
+            runs = _split_runs(cast("list[profileData]", profiles))
+        self._build_feature_cloud(runs, features, initial, cmap, point_size, profile_step, point_step)
         self._add_feature_selector()
         self._add_scale_selector()
+        self._add_run_selector()       # run radio (only when several runs were built)
         self._add_category_selector()  # categorical grey-out checkboxes (shown only for a categorical feature)
         self._add_member_selector()    # expander sub-panel (shown only for a bodyThinning/segFlags member)
 
-    def _build_feature_cloud(self, profiles: list[profileData], features: tuple[str, ...],
+    def _build_feature_cloud(self, runs: "Iterable[list[profileData]]", features: tuple[str, ...],
                              initial: str, cmap: str, point_size: int,
                              profile_step: int, point_step: int) -> None:
-        """Prebuild one point cloud per distinct point set among `features` (see `_feature_pointset`),
-        each carrying its features' scalar + rank arrays and a hidden actor, and store the state the
-        selector callbacks mutate. Only the active feature's cloud is shown (via `_apply_scale`).
-        Separated from the widget wiring so it can be exercised headless."""
+        """Prebuild every run's heat map (`_build_run`: one hidden cloud per distinct point set among
+        `features`, see `_feature_pointset`) and store the state the selector callbacks mutate. Only the
+        active run's cloud of the active feature is shown (via `_apply_scale`). `runs` is consumed one run
+        at a time. Separated from the widget wiring so it can be exercised headless."""
         if initial not in features:
             raise ValueError(f"initial feature {initial!r} not in {features}")
         self._feature_names = list(features)
@@ -495,14 +539,22 @@ class plottingClass:
         self._scale_mode = "linear"
         self._feature_pointset = {f: _feature_pointset(f) for f in features}
         self._feature_unit = {f: FEATURE_DISPLAY[f][2] for f in features}
+        self._runs: list[_HeatmapRun] = []   # every prebuilt run; the dicts below point at the ACTIVE run's
+        self._run_index = 0
+        self._run: "_HeatmapRun | None" = None
         self._clouds: dict = {}
         self._mappers: dict = {}
         self._actors: dict = {}
-        self._feature_scale_clim: dict = {}
+        self._feature_scale_clim: dict = {}  # feature -> {mode: clim}, shared by all runs (see `_shared_clim`)
         self._gradient_luts: dict = {}   # per point set: the original (viridis) LUT, restored for continuous features
         self._cat_luts: dict = {}        # per categorical feature: a cached discrete LUT
-        self._scalar_bar_ps = "<none>"   # which point set the single scalar bar is currently tied to
+        self._scalar_bar_lut = None      # the lookup table the single scalar bar is currently tied to
+        self._shared_luts: dict = {}     # per point set: ONE gradient LUT for every run's cloud (so the bar stays valid)
+        self._title_text = None          # the texts currently shown, so an unchanged one is not re-created
+        self._unit_text = None           # (re-creating a text or the colour bar costs a redraw each, ~40-110 ms)
         self._visible_ps = "<none>"      # which point set's actor is currently visible
+        self._run_buttons: list = []     # run radio buttons (built by _add_run_selector when several runs)
+        self._run_label_actors: list = []
         self._bar_active = False         # is the gradient colour bar currently shown
         self._cat_buttons: list = []     # category-toggle checkbox widgets (built by _add_category_selector)
         self._cat_labels: list = []      # their coloured text labels
@@ -517,52 +569,87 @@ class plottingClass:
         self._button_targets: list = []     # parallel to _feature_buttons: ("feature", name) | ("parent", name)
         self._group_current = {p: EXPANDER_GROUPS[p][0] for p in EXPANDER_GROUPS}  # last member picked per group
 
+        for run_profiles in runs:  # one run at a time: its points are only needed while its clouds are built
+            if not run_profiles:
+                continue
+            run = self._build_run(run_profiles, features, cmap, point_size, profile_step, point_step)
+            if run.clouds:  # a run without a single point to draw (e.g. every profile flat) is left out
+                self._runs.append(run)
+        if not self._runs:
+            return  # nothing to draw
+        self._feature_scale_clim = _shared_clim([run.clim for run in self._runs])
+        self._use_run(0)
+        if self._feature_pointset[initial] not in self._clouds:  # initial's cloud is empty -> pick a built one
+            self._active_feature = next(f for f in features if self._feature_pointset[f] in self._clouds)
+        if len(self._runs) > 1:  # frame the largest run, so no run is cut off when the runs are switched
+            self.plotter.camera_position = self.plotter.get_default_cam_pos()  # the view a first render would pick
+            self.plotter.reset_camera(bounds=_union_bounds([c.bounds for run in self._runs
+                                                            for c in run.clouds.values()]))
+        self._set_run_label()
+        self._apply_scale(self._active_feature, "linear")
+
+    def _use_run(self, index: int) -> None:
+        """Make run `index` the active one: the per-point-set state every selector works on (`_clouds`,
+        `_mappers`, `_actors`, `_gradient_luts`) now points at that run's."""
+        self._run_index = index
+        self._run = self._runs[index]
+        self._clouds, self._mappers = self._run.clouds, self._run.mappers
+        self._actors, self._gradient_luts = self._run.actors, self._run.luts
+
+    def _build_run(self, profiles: list[profileData], features: tuple[str, ...], cmap: str,
+                   point_size: int, profile_step: int, point_step: int) -> _HeatmapRun:
+        """Prebuild one run's heat map: its own print path from the origin (so all runs sit at the same
+        place), the per-profile value table of every feature, and one hidden cloud per point set."""
+        path_points, rotations = _path_and_rotations(profiles, self._straight_length)
+        run = _HeatmapRun(label=profiles[0].experiment or "", material=profiles[0].material or "")
+        for f in features:
+            factor = FEATURE_DISPLAY[f][1]  # profile units -> physical (mm / mm^2)
+            raw = [getattr(p, f) for p in profiles]
+            run.values[f] = np.array([np.nan if v is None else float(v) * factor for v in raw], dtype=float)
         by_pointset: dict = {}
         for f in features:
             by_pointset.setdefault(self._feature_pointset[f], []).append(f)
         for pointset, feats in by_pointset.items():
-            built = self._build_one_cloud(profiles, feats, cmap, point_size, profile_step, point_step, pointset)
-            if built is not None:
-                self._clouds[pointset], self._mappers[pointset], self._actors[pointset], scale_clim = built
-                self._feature_scale_clim.update(scale_clim)
-                self._gradient_luts[pointset] = self._mappers[pointset].lookup_table  # keep the gradient LUT
-        if not self._clouds:
-            return  # nothing to draw (e.g. every profile flat)
-        if self._feature_pointset[initial] not in self._clouds:  # initial's cloud is empty -> pick a built one
-            self._active_feature = next(f for f in features if self._feature_pointset[f] in self._clouds)
-        self._apply_scale(self._active_feature, "linear")
+            self._build_one_cloud(run, profiles, path_points, rotations, feats, cmap, point_size,
+                                  profile_step, point_step, pointset)
+        return run
 
-    def _build_one_cloud(self, profiles: list[profileData], features: list[str], cmap: str,
-                         point_size: int, profile_step: int, point_step: int, pointset: str | None):
-        """Build one cloud for `features` on `pointset` (category for get_profile_points_for_plot): attach
-        each feature's scalar + rank array, voxel-downsample, add a hidden points actor. Returns
-        (cloud, mapper, actor, {feature: {mode: clim}}), or None if the point set has no points."""
+    def _build_one_cloud(self, run: _HeatmapRun, profiles: list[profileData], path_points: list,
+                         rotations: list, features: list[str], cmap: str, point_size: int,
+                         profile_step: int, point_step: int, pointset: str | None) -> None:
+        """Build `run`'s cloud for `features` on `pointset` (category for get_profile_points_for_plot):
+        place the points along the path, tag each with its profile's row number, voxel-downsample, add a
+        hidden points actor; then derive each feature's rank table and colour ranges from the profiles that
+        are drawn. Nothing is added if the point set has no points."""
         per_profile = get_profile_points_for_plot(profiles, profile_step, point_step, category=pointset)
         transformed = []
-        columns: dict[str, list[np.ndarray]] = {f: [] for f in features}
+        index = []
         for i, prof_pts in enumerate(per_profile):
             if prof_pts.shape[0] == 0:  # skipped, empty, or no points of this category
                 continue
-            transformed.append(self.pathPoints[i] + prof_pts @ self.rotation_matrices[i].T)
-            for f in features:
-                val = getattr(profiles[i], f)
-                factor = FEATURE_DISPLAY[f][1]  # profile units -> physical (mm / mm^2)
-                columns[f].append(np.full(prof_pts.shape[0], np.nan if val is None else float(val) * factor))
+            transformed.append(path_points[i] + prof_pts @ rotations[i].T)
+            index.append(np.full(prof_pts.shape[0], i, dtype=np.int32))
         if not transformed:
-            return None
+            return
 
         cloud = pv.PolyData(np.vstack(transformed))
-        for f in features:
-            cloud[f] = np.concatenate(columns[f])
+        cloud[_INDEX_ARRAY] = np.concatenate(index)
         cloud = self._maybe_voxel(cloud)  # downsample before clim/store so the reduced cloud is coloured
-        for f in features:
-            cloud[f + _RANK_SUFFIX] = _rank01(np.asarray(cloud[f]))
+        cloud = _compact_point_cloud(cloud, (_INDEX_ARRAY,))  # holds less per point than the extracted grid
+        drawn = np.unique(np.asarray(cloud[_INDEX_ARRAY]))  # the profiles that still have a point in the cloud
 
+        # A feature's rank and colour range depend only on WHICH values are drawn, not on how many points
+        # hold each (dense rank; min / max; percentiles over the distinct values) — so they are taken over
+        # the drawn profiles, which gives exactly what the per-point values would.
+        for f in features:
+            rank = np.full(len(profiles), np.nan)
+            rank[drawn] = _rank01(run.values[f][drawn])
+            run.ranks[f] = rank
         # features in the same group share one colour range, over the group's values (all in this cloud)
         groups: dict[str, list[str]] = {}
         for f in features:
             groups.setdefault(FEATURE_DISPLAY[f][0], []).append(f)
-        group_vals = {g: np.concatenate([cloud[f] for f in feats]) for g, feats in groups.items()}
+        group_vals = {g: np.concatenate([run.values[f][drawn] for f in feats]) for g, feats in groups.items()}
         group_linear = {g: _finite_clim(v) for g, v in group_vals.items()}
         group_log = {g: _positive_clim(v) for g, v in group_vals.items()}
         group_clip = {g: _percentile_clim(v, CLIP_PERCENTILES) for g, v in group_vals.items()}
@@ -570,13 +657,35 @@ class plottingClass:
             f: {"linear": group_linear[g], "log": group_log[g], "clip": group_clip[g], "rank": [0.0, 1.0]}
             for f, g in ((f, FEATURE_DISPLAY[f][0]) for f in features)
         }
+        run.clim.update(scale_clim)
+
+        cloud[_VALUE_ARRAY] = run.values[features[0]][np.asarray(cloud[_INDEX_ARRAY])]
+        run.filled[pointset] = (features[0], "value")
         actor = self.plotter.add_points(
-            cloud, scalars=features[0], cmap=cmap, clim=scale_clim[features[0]]["linear"],
+            cloud, scalars=_VALUE_ARRAY, cmap=cmap, clim=scale_clim[features[0]]["linear"],
             nan_color="lightgray", point_size=point_size, render_points_as_spheres=False,
             show_scalar_bar=False,  # one shared bar is managed centrally in _apply_scale
         )
         actor.SetVisibility(False)
-        return cloud, actor.mapper, actor, scale_clim
+        # every run's cloud of a point set colours through the SAME gradient lookup table (the first run's),
+        # so the colour bar tied to it stays valid when the run is switched
+        actor.mapper.lookup_table = self._shared_luts.setdefault(pointset, actor.mapper.lookup_table)
+        run.clouds[pointset], run.mappers[pointset], run.actors[pointset] = cloud, actor.mapper, actor
+        run.luts[pointset] = actor.mapper.lookup_table  # keep the gradient LUT
+
+    def _fill_values(self, pointset: "str | None", table: np.ndarray, content: tuple) -> None:
+        """Colour the active run's `pointset` cloud by `table` (one value per profile): every point takes
+        its profile's value. `content` names what the table is (feature + value / rank / masked codes): a
+        cloud that already holds exactly that is left untouched, so coming back to a run with the feature
+        unchanged uploads nothing again. No render (callers render)."""
+        run = cast("_HeatmapRun", self._run)
+        if run.filled.get(pointset) == content:
+            return
+        cloud = self._clouds[pointset]
+        cloud[_VALUE_ARRAY] = table[np.asarray(cloud[_INDEX_ARRAY])]
+        cloud.set_active_scalars(_VALUE_ARRAY)
+        self._mappers[pointset].array_name = _VALUE_ARRAY
+        run.filled[pointset] = content
 
     def _scale_label(self, feature: str, mode: str) -> str:
         """Text above the colour bar: the feature's unit annotated with the active scale mode."""
@@ -606,7 +715,9 @@ class plottingClass:
                 actor.SetVisibility(ps == pointset)
             self._visible_ps = pointset
 
-        self.plotter.add_text(feature, name="feature_title", position="upper_edge", font_size=16)
+        if feature != self._title_text:
+            self.plotter.add_text(feature, name="feature_title", position="upper_edge", font_size=16)
+            self._title_text = feature
         if feature in CATEGORICAL_FEATURES:
             self._apply_categorical(feature, mapper)
         else:
@@ -614,9 +725,19 @@ class plottingClass:
         self._sync_left_radio(feature)  # keep the left panel's parent/feature buttons in sync with the active feature
         self.plotter.render()
 
+    def _set_run_label(self) -> None:
+        """Second title line, under the feature name: the run shown and its material. Only when several runs
+        are held. Deliberately its own plain text line: appending it to the feature title makes every redraw
+        slow (VTK refits that title's font to its length — 1.2 s per switch instead of 50 ms)."""
+        if len(self._runs) < 2 or self._run is None:
+            return
+        text = f"{self._run.label}  ({self._run.material})" if self._run.material else self._run.label
+        actor = self.plotter.add_text(text, name="run_title", position=(0.50, 0.915), viewport=True, font_size=13)
+        actor.GetTextProperty().SetJustificationToCentered()
+
     def _apply_gradient(self, feature: str, mode: str, cloud, mapper) -> None:
         """Continuous feature: the viridis gradient LUT + the shared colour bar, coloured by the value (or
-        rank) array with the mode's colour range and log flag. An expander-group member also shows its
+        rank) table with the mode's colour range and log flag. An expander-group member also shows its
         bottom-centre sub-panel; any other feature hides it."""
         self._hide_category_panel()
         if feature in _MEMBER_TO_PARENT:
@@ -630,9 +751,11 @@ class plottingClass:
         if clim is None:  # mode unavailable for this feature -> render linear (mode kept for cycling)
             render_mode = "linear"
             clim = self._feature_scale_clim[feature]["linear"]
-        array = feature + _RANK_SUFFIX if render_mode == "rank" else feature
-        cloud.set_active_scalars(array)
-        mapper.array_name = array
+        run = cast("_HeatmapRun", self._run)
+        if render_mode == "rank":
+            self._fill_values(self._visible_ps, run.ranks[feature], (feature, "rank"))
+        else:  # linear, log and clip colour the same values with a different range
+            self._fill_values(self._visible_ps, run.values[feature], (feature, "value"))
         mapper.lookup_table.log_scale = (render_mode == "log")
         if clim is not None:
             mapper.scalar_range = clim
@@ -667,15 +790,16 @@ class plottingClass:
         return self._cat_luts[feature]
 
     def _ensure_scalar_bar(self, mapper) -> None:
-        """Show the shared gradient colour bar tied to `mapper` (re-tie if the point set changed or it was
-        hidden for a categorical feature)."""
-        if self._bar_active and self._scalar_bar_ps == self._visible_ps:
+        """Show the shared gradient colour bar tied to `mapper`'s lookup table (re-tie if the point set
+        changed or it was hidden for a categorical feature; the runs share one table per point set, so a
+        run switch keeps the bar)."""
+        if self._bar_active and self._scalar_bar_lut is mapper.lookup_table:
             return
         if self._bar_active:
             self.plotter.remove_scalar_bar(title="")
         self.plotter.add_scalar_bar(title="", mapper=mapper, label_font_size=14,
                                     position_x=0.33, position_y=0.10, width=0.34, height=0.05)
-        self._scalar_bar_ps = self._visible_ps
+        self._scalar_bar_lut = mapper.lookup_table
         self._bar_active = True
 
     def _remove_scalar_bar(self) -> None:
@@ -683,7 +807,7 @@ class plottingClass:
         if self._bar_active:
             self.plotter.remove_scalar_bar(title="")
             self._bar_active = False
-            self._scalar_bar_ps = "<none>"
+            self._scalar_bar_lut = None
 
     # --- side sub-panels (category + expander; upper-RIGHT, top-anchored, so they clear the centre print-
     #     path cloud, the bottom-centre colour bar, and the bottom-right scale selector) -----------------
@@ -740,18 +864,15 @@ class plottingClass:
         self._cat_panel_active = False
 
     def _set_cat_mask(self) -> None:
-        """Point the active categorical cloud at a masked scalar: hidden codes -> NaN (grey), the rest keep
-        their code (colour). No render (callers render)."""
+        """Colour the active categorical cloud by its codes with the hidden ones masked: hidden codes -> NaN
+        (grey), the rest keep their code (colour). No render (callers render)."""
         feature = self._active_feature
         pointset = self._feature_pointset[feature]
         if pointset not in self._clouds:
             return
-        cloud, mapper = self._clouds[pointset], self._mappers[pointset]
-        base = np.asarray(cloud[feature], dtype=float)
+        base = cast("_HeatmapRun", self._run).values[feature]
         masked = np.where(np.isin(base, list(self._cat_hidden)), np.nan, base) if self._cat_hidden else base
-        cloud[feature + _CATMASK_SUFFIX] = masked
-        cloud.set_active_scalars(feature + _CATMASK_SUFFIX)
-        mapper.array_name = feature + _CATMASK_SUFFIX
+        self._fill_values(pointset, masked, (feature, "codes", frozenset(self._cat_hidden)))
 
     def _make_cat_callback(self, slot: int):
         """Click handler for one category checkbox: toggle whether that category's code is greyed out."""
@@ -766,9 +887,12 @@ class plottingClass:
 
     def _set_unit_label(self, text: str) -> None:
         """Centred text just above the colour bar (unit + scale mode for a gradient; empty for categorical)."""
+        if text == self._unit_text:
+            return
         actor = self.plotter.add_text(text, name="feature_unit", position=(0.50, 0.17),
                                        viewport=True, font_size=16)
         actor.GetTextProperty().SetJustificationToCentered()
+        self._unit_text = text
 
     def _set_feature(self, feature: str) -> None:
         """Switch the active feature, re-applying the currently-selected colour-scale mode."""
@@ -909,6 +1033,75 @@ class plottingClass:
         if self.plotter.iren is not None:  # keep it pinned to the corner on resize (needs an interactor)
             self.plotter.iren.add_observer("ConfigureEvent", self._on_window_resize)
 
+    def _add_run_selector(self, size: int = 26, gap: int = 8) -> None:
+        """Add a radio group of run buttons at the bottom right, above the scale buttons — one per prebuilt
+        run, labelled with its run key, the first run highest. Nothing is added for a single run. Clicking
+        one shows that run at once (`_set_run`). Tracks the right window edge on resize, like the scale group."""
+        n = len(self._runs)
+        if n < 2:
+            return
+        self._run_size = size
+        base_y = self._scale_header_y + size + 14  # just above the "scale:" header
+        self._run_button_ys = [base_y + (n - 1 - j) * (size + gap) for j in range(n)]
+        self._run_header_y = base_y + n * (size + gap) + 4
+        longest = max(len(run.label) for run in self._runs)
+        self._run_selector_width = size + 8 + longest * _RUN_LABEL_CHAR_PX + 20  # button + label + right margin
+        x = self._run_selector_x()
+        self._run_header_actor = self.plotter.add_text("run:", position=(x, self._run_header_y), font_size=11)
+        self._run_buttons = []
+        self._run_label_actors = []
+        for j, run in enumerate(self._runs):
+            y = self._run_button_ys[j]
+            widget = self.plotter.add_checkbox_button_widget(
+                self._make_run_callback(j), value=(j == self._run_index),
+                position=(x, y), size=size, color_on="darkorange", color_off="grey")
+            self._run_buttons.append(widget)
+            self._run_label_actors.append(
+                self.plotter.add_text(run.label, position=(x + size + 8, y + 4), font_size=10))
+
+    def _run_selector_x(self) -> int:
+        """Left x (pixels) of the run group: right-aligned like the scale group, wide enough for the labels."""
+        return int(self.plotter.window_size[0]) - max(130, int(self._run_selector_width))
+
+    def _reposition_run_selector(self) -> None:
+        """Re-place the run buttons + labels at the current window's right edge (y is unchanged)."""
+        if not self._run_buttons:
+            return
+        x, size = self._run_selector_x(), self._run_size
+        self._run_header_actor.SetPosition(x, self._run_header_y)
+        for widget, actor, y in zip(self._run_buttons, self._run_label_actors, self._run_button_ys):
+            widget.GetRepresentation().PlaceWidget([x, x + size, y, y + size, 0.0, 0.0])
+            actor.SetPosition(x + size + 8, y + 4)
+
+    def _make_run_callback(self, index: int):
+        """Build the click callback for one run button: enforce single-selection (radio) and show that run."""
+        def callback(state: bool) -> None:
+            for j, widget in enumerate(self._run_buttons):
+                widget.GetRepresentation().SetState(1 if j == index else 0)
+            self._set_run(index)
+        return callback
+
+    def _set_run(self, index: int) -> None:
+        """Show another prebuilt run in place of the current one, keeping the active feature, the scale mode,
+        any greyed-out categories and the camera. Only visibility and the colours change — nothing is rebuilt."""
+        if index == self._run_index or not 0 <= index < len(self._runs):
+            return
+        for actor in self._actors.values():  # hide the run shown so far
+            actor.SetVisibility(False)
+        hidden = set(self._cat_hidden)
+        self._use_run(index)
+        self._set_run_label()
+        self._visible_ps = "<none>"  # so _apply_scale shows this run's actor
+        feature = self._active_feature
+        if self._feature_pointset[feature] not in self._clouds:  # this run has no such cloud -> a feature it has
+            feature = next(f for f in self._feature_names if self._feature_pointset[f] in self._clouds)
+        self._apply_scale(feature, self._scale_mode)
+        if feature in CATEGORICAL_FEATURES and hidden:  # _apply_scale re-shows every category: grey them out again
+            self._cat_hidden = hidden
+            self._show_category_panel(feature)
+            self._set_cat_mask()
+            self.plotter.render()
+
     def _scale_selector_x(self) -> int:
         """Left x (pixels) of the bottom-right scale group, tracking the current window width."""
         return int(self.plotter.window_size[0]) - 130  # column width leaves room for labels to its right
@@ -1013,6 +1206,7 @@ class plottingClass:
     def _on_window_resize(self, *args) -> None:
         """ConfigureEvent handler: keep the bottom-anchored selectors pinned as the window resizes."""
         self._reposition_scale_selector()
+        self._reposition_run_selector()
         if self._cat_panel_active:  # re-centre the category panel at the new width
             self._show_category_panel(self._active_feature)
         if self._member_panel_active:  # re-centre the expander sub-panel at the new width
@@ -1085,6 +1279,73 @@ def width_point_arrays(profiles: list[profileData], idx_attr: str):
         else:
             out.append(np.empty((0, 3)))
     return out
+
+def _split_runs(profiles: list[profileData]) -> list[list[profileData]]:
+    """The runs held in one list, as one list per run in their order (see `capture_ids`; an untagged list
+    is one run)."""
+    ids = capture_ids(profiles)
+    return [[profiles[int(i)] for i in np.flatnonzero(ids == run)] for run in np.unique(ids)]
+
+
+def _path_and_rotations(profiles: list[profileData], straight_length: float) -> "tuple[list, list]":
+    """One print-path point and one tilt rotation matrix per profile. Each run in the list (`capture_ids`)
+    is laid out from the origin, so several runs sit at the same place."""
+    path_points: list = []
+    rotations: list = []
+    for run in _split_runs(profiles):
+        points, tilt_angles = compute_print_path_and_angle(profile_advance_distances(run), straight_length)
+        path_points.extend(points)
+        rotations.extend(np.array([
+            [np.cos(theta), 0, np.sin(theta)],
+            [0, 1, 0],
+            [-np.sin(theta), 0, np.cos(theta)]
+        ]) for theta in tilt_angles)
+    return path_points, rotations
+
+
+def _shared_clim(run_clims: list[dict]) -> dict:
+    """Colour ranges shared by several runs, so a colour means the same value in each: per feature and scale
+    mode the union of the runs' own ranges (lowest low to highest high); None where no run has a range.
+    With one run this is that run's ranges."""
+    shared: dict = {}
+    for feature in {f for clim in run_clims for f in clim}:
+        shared[feature] = {}
+        for mode in _SCALE_MODES:
+            ranges = [clim[feature][mode] for clim in run_clims
+                      if feature in clim and clim[feature][mode] is not None]
+            shared[feature][mode] = ([min(r[0] for r in ranges), max(r[1] for r in ranges)]
+                                     if ranges else None)
+    return shared
+
+
+def _compact_point_cloud(cloud: "pv.DataSet", arrays: tuple[str, ...]) -> "pv.PolyData":
+    """The same points, with the point arrays named in `arrays`, as a plain point cloud (PolyData).
+
+    The voxel downsampling returns an unstructured grid, which carries more per point than a point cloud
+    needs; a point cloud draws exactly the same picture. Its cell list (one vertex per point) is stored with
+    32-bit point numbers instead of pyvista's default 64-bit: 44 bytes per point all in all for a heat-map
+    cloud (coordinates 24, cell list 8, profile index 4, colour value 8).
+    Used for the heat-map clouds, of which several runs are held at once. (Single-precision coordinates
+    would save another 12 bytes per point, but shift ~100 of 1.1 million pixels by a shade — not done.)
+    """
+    points = np.asarray(cloud.points)
+    n_points = points.shape[0]
+    compact = pv.PolyData()
+    compact.points = points
+    vertices = vtkCellArray()  # cell i = point i, as pv.PolyData(points) would build it
+    vertices.SetData(numpy_to_vtk(np.arange(n_points + 1, dtype=np.int32), deep=True),
+                     numpy_to_vtk(np.arange(n_points, dtype=np.int32), deep=True))
+    compact.SetVerts(vertices)
+    for name in arrays:  # only the arrays asked for (the voxel extraction adds an 8-byte id array of its own)
+        compact[name] = np.asarray(cloud.point_data[name])
+    return compact
+
+
+def _union_bounds(bounds: list) -> tuple:
+    """The box (xmin, xmax, ymin, ymax, zmin, zmax) enclosing every box in `bounds`."""
+    b = np.array(bounds, dtype=float)
+    return (b[:, 0].min(), b[:, 1].max(), b[:, 2].min(), b[:, 3].max(), b[:, 4].min(), b[:, 5].max())
+
 
 def _finite_clim(values: np.ndarray) -> "list[float] | None":
     """[min, max] over the finite entries of `values`, or None if none are finite.
