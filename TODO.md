@@ -28,8 +28,7 @@ sensor selection, PLC columns by name, PLC clock-offset estimate), the shared sp
 printing profiles only), loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D analysis
 plots take them), the heat-map run switch (every run prebuilt, one shown at a time), and "compare by
 material / run" in the 2D plots. That completes the planned steps for the seven W/C 1.375 runs; still
-ahead: the W/C 2 runs (Exp4–6) and Exp1Weird, and removing `regressionCheck.py` once the refactor has
-settled. Open items found along the way:
+ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 
 - [ ] **Compare views: things left simple.** (a) Speed levels that differ slightly between runs sit
       next to each other on the stepwise axis (0.12 / 0.13 / 0.14 m/s) — the materials were not all run
@@ -130,8 +129,12 @@ settled. Open items found along the way:
       key and write per-run output so runs cannot overwrite each other.
 - [ ] **Confirm the May mix ratio.** The registry lists the May runs as water/clay 1.3 from the note
       "1.3 clay ratio to water" — the direction of that ratio is unconfirmed.
-- [ ] **Remove `regressionCheck.py`** (and the `*.baseline.*` files next to the May cache) when the
-      multi-material refactor is finished.
+- [ ] **`regressionCheck.py` covers one run and three plots.** It is kept as the standing baseline check
+      for big changes (CLAUDE.md §15), but its baseline is the May Exp1 run only, and it compares the
+      processed cache plus the numbers of the rates, stepwise and proportionality plots. A September run
+      (three sensors, 13-column PLC log) and the heat map are not covered; the heat-map rework was checked
+      with one-off screenshot comparisons. Add a run key argument and a second baseline when the next big
+      change touches those.
 
 ## P2 — Maintainability
 

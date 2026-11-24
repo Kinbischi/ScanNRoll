@@ -56,7 +56,7 @@ Python/
 ├── rawProfileCheckCapture.py             # TOOL    capture QA: per-sensor NTP sync + dropped-frame completeness (CLI + warm-up)
 ├── rawProfileViewer.py                   # TOOL    standalone raw-capture 3D viewer (belt-speed slider, coloured by sensor)
 ├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE (one run) + ACTIVE_RUNS (runs loaded together) + per-day PLC clock offset
-├── regressionCheck.py                    # TOOL    (temporary) baseline check of the May Exp1 cache + plot numbers during the multi-material refactor
+├── regressionCheck.py                    # TOOL    baseline check against a real run (May Exp1 cache + plot numbers): save before a big change, compare after every step (§15)
 ├── profileProcessing.py                  # ACTIVE  process entry point: raw → processed cache
 ├── dataAnalysis.py                       # ACTIVE  plot workbench (# %% cells): cache → 3D plot (raw "before" reconstructed)
 ├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (one run) + load_runs() (several runs as one list) (any cell runnable first)
@@ -182,6 +182,8 @@ Units are roughly hundredths of a millimetre (the comments note "20 = 0.20 mm").
   `profileData` in fixtures.
 - A change to processing logic should come with a test that would have caught the
   old behaviour, when practical.
+- The synthetic tests do **not** show that real results stayed the same. For a big change,
+  also check against a baseline of an existing, already-processed run (see §15).
 
 ---
 
@@ -264,6 +266,24 @@ plan first** and get agreement:
 5. Files affected.
 Then proceed step by step, keeping the project runnable after each step.
 
+**Check against existing data — before, and after every step.** A big change must be
+shown not to alter the results of runs that are already processed, except where a change
+is intended. The rule is this principle, not a particular script:
+- *Before* touching the code, record what real, already-processed data gives today — for
+  the part of the code you are about to change.
+- *After every step*, compare against that record. A behaviour-preserving step must come
+  out identical.
+- Where a result is *meant* to change, say so, show the old and new numbers, and only then
+  replace the record.
+
+How the record is made depends on what changes. One ready-made example is
+`regressionCheck.py` (`save` before, `compare` after each step; `save --overwrite` after an
+agreed change): it covers the May Exp1 processed cache and the numbers behind the rates,
+stepwise and proportionality plots. Use it when the change can affect those — a clean
+result from it says nothing about anything else. For other parts (the 3D rendering, another
+run, a new output) make the equivalent record first, e.g. values or screenshots from real
+data, and extend the script when the check is worth keeping.
+
 ## 16. Documentation standards
 
 - Keep [ARCHITECTURE.md](ARCHITECTURE.md) in sync when you change module
@@ -322,4 +342,5 @@ Until then, the only "build" is running the scripts above.
 - [ ] Record discovered debt in [TODO.md](TODO.md), notable changes in
       [CHANGELOG.md](CHANGELOG.md).
 - [ ] For anything structural, propose a plan first (§15).
+- [ ] For a big change: baseline of a real run saved first, compared after every step (§15).
 - [ ] Don't overcomplicate.

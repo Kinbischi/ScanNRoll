@@ -1,8 +1,9 @@
-"""Regression safety net for the multi-material refactor (TEMPORARY TOOL, off the pipeline).
+"""Regression safety net for big changes: check the results of a real run against a stored baseline.
 
 Snapshots the May Exp1 processed cache plus the headless numbers behind the 2D plots, and compares the
-current state against that snapshot. Run after every refactor step: a behaviour-preserving step must report
-"identical"; a deliberate, agreed rule change is followed by a new `save`.
+current state against that snapshot. Use it for every big change (CLAUDE.md §15): `save` before touching
+the code, `compare` after every step. A behaviour-preserving step must report "identical"; a deliberate,
+agreed rule change is followed by a new `save`. A tool, off the pipeline — nothing imports it.
 
     python regressionCheck.py save              # store the baseline (refuses to replace an existing one)
     python regressionCheck.py save --overwrite  # replace the baseline after an agreed change

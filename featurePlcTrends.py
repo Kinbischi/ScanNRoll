@@ -625,8 +625,9 @@ class FeaturePlcPlot:
             row, column = divmod(number, columns)
             panel = self.fig.add_axes((x0 + left + column * (panel_w + column_gap),
                                        y0 + bottom + (rows - 1 - row) * (panel_h + row_gap), panel_w, panel_h),
-                                      # one y-axis for all panels: the groups read against each other, and
-                                      # zooming one panel zooms them all
+                                      # one x- and y-axis for all panels: the groups read against each
+                                      # other, and zooming one panel zooms them all
+                                      sharex=self._panel_axes[0] if self._panel_axes else None,
                                       sharey=self._panel_axes[0] if self._panel_axes else None)
             self._panel_axes.append(panel)
             if feature in RUN_FEATURES:

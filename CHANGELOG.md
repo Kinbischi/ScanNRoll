@@ -8,6 +8,18 @@ This project does not yet use formal version numbers; changes accumulate under
 
 ## [Unreleased]
 
+### Changed
+- **New rule in CLAUDE.md (§8, §15, §18): a big change is checked against existing data;
+  `regressionCheck.py` is kept as the ready-made example.** The rule is the principle — record what
+  real, already-processed data gives before the change, compare after every step, show and re-record
+  intended changes — and names `regressionCheck.py` (`save` / `compare`) as one way to do it, with its
+  coverage spelled out; anything it does not cover gets an equivalent before/after check on real data
+  first. The tool was written as a temporary
+  aid for the multi-material extension, where it confirmed after each of the eight steps that the
+  May Exp1 results had not moved unintentionally. Its limits (one run, three plots) are in TODO.md.
+- **Feature-vs-PLC panels: a zoom on one panel now applies to all panels in both directions**
+  (`featurePlcTrends.py`; the y-range was already linked, the speed axis was not).
+
 ### Added
 - **"Compare by: material / run" in the 2D plots — seventh code step of the multi-material extension
   (new `compareGroups.py`; `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`,
