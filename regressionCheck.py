@@ -62,7 +62,8 @@ def plot_numbers(profiles: list[profileData]) -> dict:
     out: dict = {"rates": {}, "stepwise": {}, "proportion": {}}
 
     rates = FeatureRatePlot(profiles)
-    for basis, results in rates._results.items():  # belt speed at the deposition / at the scan
+    for basis in rates._bases:  # belt speed at the deposition / at the scan
+        results = rates._results["material", 0, basis]  # one run -> one group (everything)
         out["rates"][basis] = {name: {f"{lv:g}": [float(val), float(n)] for lv, (val, n) in result.items()}
                                for name, result in results.items()}
 

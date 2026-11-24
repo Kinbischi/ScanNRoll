@@ -26,8 +26,18 @@ Step-by-step work; done so far: the run registry (`datasetConfig.py`), reading t
 sensor selection, PLC columns by name, PLC clock-offset estimate), the shared speed-level definition
 (`plateau_levels`), the deposition speed (stored per profile; the per-speed plots group by it and use
 printing profiles only), loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D analysis
-plots pool them), and the heat-map run switch (every run prebuilt, one shown at a time). Next: "compare
-by material / run" in the 2D plots. Open items found along the way:
+plots take them), the heat-map run switch (every run prebuilt, one shown at a time), and "compare by
+material / run" in the 2D plots. That completes the planned steps for the seven W/C 1.375 runs; still
+ahead: the W/C 2 runs (Exp4–6) and Exp1Weird, and removing `regressionCheck.py` once the refactor has
+settled. Open items found along the way:
+
+- [ ] **Compare views: things left simple.** (a) Speed levels that differ slightly between runs sit
+      next to each other on the stepwise axis (0.12 / 0.13 / 0.14 m/s) — the materials were not all run
+      at the same speeds, so a group's line or bars skip the levels it never ran. (b) The box-plot
+      panels share the y-axis including outliers, so one run with blobs (Exp2Good1) squeezes the others;
+      zoom, or use the overlay. (c) With seven runs the grouped rate bars only carry n, not the value.
+      (d) Comparing against VMA % directly (material on the x-axis at a fixed speed) is not offered;
+      it would suit the W/C 2 runs, whose speeds barely overlap these.
 
 - [ ] **Heat-map memory with many runs.** The seven W/C 1.375 runs at the workbench density hold 2.6 GB
       of clouds, plus about 0.3 GB of graphics memory for every run looked at with an all-points feature
@@ -44,10 +54,6 @@ by material / run" in the 2D plots. Open items found along the way:
       is slightly too narrow for labels with wide letters (`mixSpeed` touches its neighbour). The run
       labels use 13 px; the feature rows were left as they are.
 
-- [ ] **Pooled 2D plots do not tell runs or materials apart yet.** `load_runs` hands the plots one list
-      and they pool everything in it, so `ACTIVE_RUNS` should hold runs of one material until the
-      "compare by material / run" switch exists. The feature-vs-time plot still takes one run (`load()`);
-      it gets a run selector in the next step. (The heat map already shows several runs one at a time.)
 - [ ] **A values-only run still costs ~90 MB of RAM** (seven runs: 0.6 GB, 8.5 s), because every profile
       is a Python object with ~60 attributes. Fine for the seven runs; if all 16 registered runs are ever
       loaded at once, a table-shaped (one array per field) representation for the 2D plots would be the
@@ -144,9 +150,10 @@ by material / run" in the 2D plots. Open items found along the way:
 - [ ] **Add type hints + docstrings** incrementally to the processing functions in
       `profilePointsClass.py` and the plotting methods — when editing them, not in
       one giant pass.
-- [ ] **Parameterise hardcoded paths & the sensor IP/port** (CLI args or a small
-      config) so the scripts run on another machine. Remove the absolute path in
-      `loadProfiles()`.
+- [ ] **Parameterise the sensor IP/port of the capture script** (CLI args or a small
+      config) so `rawProfileUdpCapturing.py` runs on another machine. (The analysis side is
+      done: every run's files are in the `datasetConfig.py` registry and
+      `profileProcessing.py` takes run keys on the command line.)
 - [ ] **Harden the UDP boundary** in `rawProfileUdpCapturing.py`: replace the broad
       `except Exception` with specific exceptions, and bound/expire the
       `measurement_dict` / `zprofile_dict` buffers so out-of-order packets can't

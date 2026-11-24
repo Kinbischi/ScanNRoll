@@ -131,9 +131,10 @@ if len(EXPERIMENTS) != len(_RUNS):
 # The run the entry points use when no key is given. Edit to switch runs.
 ACTIVE = "Exp1Good" #"MayExp1"
 
-# The runs the 2D analysis cells load TOGETHER, as one pooled data set (`dataAnalysisSetup.load_runs`).
-# Empty = just the ACTIVE run, i.e. every cell shows that one run. Only pool runs of the same material for
-# now — the plots do not yet tell materials apart.
+# The runs the heat-map cell and the 2D analysis cells load TOGETHER (`dataAnalysisSetup.load_runs` /
+# `iter_runs`). Empty = just the ACTIVE run, i.e. every cell shows that one run. With several runs the heat
+# map shows one at a time (run buttons), the 2D plots compare them by material or by run ("compare by"
+# radio), and the feature-vs-time plot shows one at a time (run radio).
 ACTIVE_RUNS: tuple[str, ...] = ()
 # ACTIVE_RUNS = ("Exp1Ok", "Exp1Good")                           # W/C 1.375, VMA 0 %
 # ACTIVE_RUNS = ("Exp2Good1", "Exp2Good2")                       # W/C 1.375, VMA 0.5 %

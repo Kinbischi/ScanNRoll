@@ -22,6 +22,11 @@ for it (so the rupture/critical tests fall to the ruptured segments only), if it
 (laid down before the PLC log began — no colour), or if it is longer than `MAX_RUN_LENGTH_MM` (a continuous
 filament, not a discrete segment).
 
+When the list holds several runs (`dataAnalysisSetup.load_runs`), a "compare by" radio colours the points
+by **material** (the runs of a mix pooled) or by **run** instead of by speed, and fits every group on its
+own: one line and one readout row (n, k, R², r, exponent m) per group (`compareGroups`). One run, or one
+group, draws exactly the speed-coloured plot.
+
 Complements `featureComparison` (feature-vs-time) and `featurePlcTrends` (feature-vs-PLC): those are
 per-profile; this one is per-segment and multiplicative.
 """
@@ -31,6 +36,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import RadioButtons
 
+from compareGroups import COMPARE_BY, compare_groups, group_index, run_count
 from featureComparison import _feature_values  # shared per-profile physical-value helper
 from profile3Dplotting import FEATURE_DISPLAY
 from profileProcessingAlgorithms import (  # printing profiles = the ones the per-segment medians are taken over
@@ -105,7 +111,8 @@ def _pearson(x: np.ndarray, y: np.ndarray) -> float:
 class FeatureProportionPlot:
     """Per-segment scatter of two composed expressions, each a product of up to two `feature ^ power` terms,
     with a through-origin fit and a log-log fitted exponent. Four radio columns (x·term1, x·term2, y·term1,
-    y·term2) build the axes live; an axes-scale radio switches linear ↔ log-log."""
+    y·term2) build the axes live; an axes-scale radio switches linear ↔ log-log. With several runs in the
+    list a "compare by" radio colours and fits the segments per material or per run."""
 
     def __init__(self, profiles: list[profileData], x_terms: tuple[tuple[str, float], ...] = DEFAULT_X_TERMS,
                  y_terms: tuple[tuple[str, float], ...] = DEFAULT_Y_TERMS,
@@ -125,6 +132,12 @@ class FeatureProportionPlot:
         self._y_terms = self._init_terms(y_terms)
 
         self._build_segment_table(profiles, idle_speed, max_run_length_mm)
+        # the groups compared: by material and by run when several runs are loaded, else one group (everything);
+        # each segment belongs to the group of its first profile
+        modes = COMPARE_BY if run_count(profiles) > 1 else COMPARE_BY[:1]
+        self._groups = {mode: compare_groups(profiles, mode) for mode in modes}
+        self._segment_group = {mode: group_index(groups)[self._heads] for mode, groups in self._groups.items()}
+        self._compare = modes[0]
         logger.info("Feature proportionality: %d segments, %d subjects", self._n, len(self._subjects))
         self._build_figure()
         self._render()
@@ -149,10 +162,12 @@ class FeatureProportionPlot:
         length_factor = FEATURE_DISPLAY["segmentLength"][1]
         table: dict[str, list[float]] = {s: [] for s in self._subjects}
         speed_col: list[float] = []
+        heads: list[int] = []  # index of each kept segment's first profile (which run / material it is from)
         for idx in _contiguous_runs(seg, capture_ids(profiles)):  # a segment ends where its run ends
             head = profiles[int(idx[0])]
             if head.segmentLength is not None and float(head.segmentLength) * length_factor > max_run_length_mm:
                 continue  # continuous filament / over-long run — not a discrete segment
+            heads.append(int(idx[0]))
             use = idx[~idle[idx]]
             if use.size == 0:
                 use = idx
@@ -163,6 +178,7 @@ class FeatureProportionPlot:
             speed_col.append(float(np.nanmedian(sv)) if np.isfinite(sv).any() else np.nan)
         self._table = {s: np.array(v, dtype=float) for s, v in table.items()}
         self._speed = np.array(speed_col, dtype=float)
+        self._heads = np.array(heads, dtype=int)
         self._n = len(speed_col)
 
     def _axis_values(self, terms: list[list]) -> np.ndarray:
@@ -189,6 +205,12 @@ class FeatureProportionPlot:
         self._scale_ax.set_title("axes", fontsize=11)
         self._scale_radio = RadioButtons(self._scale_ax, list(_AXES_MODES), active=0)
         self._scale_radio.on_clicked(self._on_scale)
+        self._compare_radio = None
+        if len(self._groups) > 1:  # several runs: choose what the points are coloured and fitted by
+            self._compare_ax = self.fig.add_axes((0.85, 0.50, 0.13, 0.14), frame_on=True)
+            self._compare_ax.set_title("compare by", fontsize=11)
+            self._compare_radio = RadioButtons(self._compare_ax, list(self._groups), active=0)
+            self._compare_radio.on_clicked(self._on_compare)
 
         # four control columns along the bottom: (title, terms-list, term index)
         cols = (("x · term 1", self._x_terms, 0), ("x · term 2", self._x_terms, 1),
@@ -234,6 +256,11 @@ class FeatureProportionPlot:
         self._axes_mode = label
         self._render()
 
+    def _on_compare(self, label: str) -> None:
+        """Radio callback: switch what is compared (material / run) and re-render."""
+        self._compare = label
+        self._render()
+
     # --- rendering ------------------------------------------------------------------------------
     def _render(self) -> None:
         """Recompute the two axes, scatter one point per segment, draw the fit line and annotate the
@@ -248,10 +275,14 @@ class FeatureProportionPlot:
         x, y, c = x_all[m], y_all[m], self._speed[m]
         xlabel, ylabel = _expr_label(self._x_terms), _expr_label(self._y_terms)
 
+        groups = self._groups[self._compare]
         if x.size < 2:
             self.ax.text(0.5, 0.5, "no segments with both axes finite", ha="center", va="center",
                          transform=self.ax.transAxes, fontsize=13, color="0.4")
             self.cax.set_visible(False)
+        elif len(groups) > 1:  # several groups: colour = group, one fit per group
+            self.cax.set_visible(False)
+            self._draw_groups(x, y, self._segment_group[self._compare][m], groups, log_mode)
         else:
             sc = self.ax.scatter(x, y, c=c, cmap="viridis", s=45, edgecolor="0.25", linewidth=0.4)
             self.cax.set_visible(True)
@@ -284,6 +315,35 @@ class FeatureProportionPlot:
                  f"log-log slope m = {slope:+.2f}  (r={rll:+.2f})" if np.isfinite(slope) else "log-log: n/a"]
         self.ax.text(0.02, 0.98, "\n".join(lines), transform=self.ax.transAxes, va="top", ha="left",
                      fontsize=11, bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "0.7"})
+
+
+    def _draw_groups(self, x: np.ndarray, y: np.ndarray, member: np.ndarray, groups: list,
+                     log_mode: bool) -> None:
+        """Compare view: each group's segments in its colour, its own fit line for the current axes mode, and
+        one readout row per group (n, through-origin k and R², Pearson r, log-log exponent m)."""
+        x_max = float(x.max())
+        rows = []
+        for number, group in enumerate(groups):
+            gx, gy = x[member == number], y[member == number]
+            if gx.size == 0:
+                rows.append(f"{group.label}:  no segments")
+                continue
+            self.ax.scatter(gx, gy, color=group.colour, s=45, edgecolor="0.25", linewidth=0.4, label=group.label)
+            k, r2 = _through_origin(gx, gy)
+            r = _pearson(gx, gy)
+            slope, intercept, _ = _loglog_fit(gx, gy)
+            xs = np.linspace(max(gx.min(), 1e-12) if log_mode else 0.0, x_max, 200)
+            if log_mode and np.isfinite(slope):
+                self.ax.plot(xs, np.exp(intercept) * xs ** slope, color=group.colour, lw=2.0)
+            elif not log_mode and np.isfinite(k):
+                self.ax.plot(xs, k * xs, color=group.colour, lw=2.0)
+            rows.append(f"{group.label}:  n={gx.size}"
+                        + (f"  k={k:.3g}  R²={r2:+.2f}" if np.isfinite(k) else "  k=n/a")
+                        + (f"  r={r:+.2f}" if np.isfinite(r) else "  r=n/a")
+                        + (f"  m={slope:+.2f}" if np.isfinite(slope) else "  m=n/a"))
+        self.ax.legend(loc="lower right", fontsize=9, title=f"by {self._compare}", title_fontsize=9)
+        self.ax.text(0.02, 0.98, "\n".join(rows), transform=self.ax.transAxes, va="top", ha="left",
+                     fontsize=9, bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "0.7"})
 
 
 def plot_feature_proportion(profiles: list[profileData],

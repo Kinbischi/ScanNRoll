@@ -9,6 +9,28 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **"Compare by: material / run" in the 2D plots — seventh code step of the multi-material extension
+  (new `compareGroups.py`; `featureRates.py`, `featurePlcTrends.py`, `featureProportion.py`,
+  `featureComparison.py`, `dataAnalysis.py`).** With several runs in `datasetConfig.ACTIVE_RUNS` the
+  2D plots no longer pool everything: a "compare by" radio splits the data by **material** (the runs
+  of a mix pooled) or by **run**, one colour per group. One run — or one group — draws exactly the
+  single-run view.
+  - *Groups and colours* — new module `compareGroups.py` (`compare_groups`, `Group`, `COMPARE_BY`): each
+    material has a base colour, and in run mode its runs are shades of it, the same in every plot.
+  - *Rates* — one bar per group side by side at each speed level, labelled with value and n.
+  - *Feature-vs-PLC, stepwise* — a "groups as" radio: lines per group on one axes (central value per
+    level + band), or one box/violin panel per group on a shared y-axis.
+  - *Feature-vs-PLC, continuous* — the pooled density in grey with one trend line + band per group.
+  - *Proportionality* — points coloured by group, one fit and one readout row per group.
+  - *Feature-vs-time* — a "run" radio shows one run at a time on its own time axis (time series are
+    not pooled); its cell now takes `load_runs()` like the other 2D cells.
+  - While several groups are compared, one feature is shown at a time in the feature-vs-PLC plot
+    (ticking another replaces it), because colour means the group.
+  - *Checked* on six runs (three materials × two runs): per-run counts add up to the per-material
+    counts in every plot; May Exp1 identical to the baseline. New `tests/test_compare_groups.py`
+    (5 tests); 47 tests in total.
+
+### Added
 - **Heat map: several runs, switched with a run radio — sixth code step of the multi-material extension
   (`profile3Dplotting.py`, `dataAnalysisSetup.py`, `dataAnalysis.py`).** With several runs in
   `datasetConfig.ACTIVE_RUNS` the heat-map cell prebuilds every run and shows one at a time; a "run"

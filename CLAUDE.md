@@ -66,6 +66,7 @@ Python/
 ├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O)
 ├── plcData.py                            # ACTIVE  PLC machine-log CSV load + timestamp join
 ├── profile3Dplotting.py                  # ACTIVE  PyVista 3D plotting + print-path geometry
+├── compareGroups.py                      # ACTIVE  groups several runs by material / run (+ fixed colours) for the comparing 2D plots
 ├── featureComparison.py                  # ACTIVE  matplotlib 2D feature-vs-time comparison plot
 ├── featurePlcTrends.py                   # ACTIVE  matplotlib 2D feature-vs-PLC correlation plot (two cells: stepwise box/violin, continuous density+trend)
 ├── featureProportion.py                  # ACTIVE  matplotlib 2D per-segment proportionality scatter (product-of-powers axes, y=k·x + log-log exponent)

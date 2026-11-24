@@ -30,6 +30,9 @@ per-segment volume, and segment/defect lengths. (Units: 1 unit ≈ 0.01 mm.)
    compare features — over **time**, and against a **PLC machine input** (a stepwise cell with box/violin
    per level for setpoint channels like rollerband speed, and a continuous cell with a density cloud +
    trend + Spearman r for analogue channels like pressures/torque) to spot correlations.
+4. **Compare runs** — several experiment runs (e.g. different materials) can be loaded together: the
+   heat-map shows one run at a time with a run switch, and the 2D views compare the runs by **material**
+   or by **run**.
 
 A separate (currently dormant) *registration* path aligns and joins overlapping
 profiles; see [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -62,15 +65,26 @@ Processing is decoupled from plotting so the view can be re-run cheaply. Run the
 process step once (writes a processed cache), then the plot step as often as you like:
 
 ```bash
-python profileProcessing.py   # raw HDF5 → process → processed cache (run once)
-python dataAnalysis.py      # processed cache → interactive 3D view (run freely)
+python profileProcessing.py             # the run named by datasetConfig.ACTIVE: raw HDF5 → processed cache (run once)
+python profileProcessing.py Exp1Good    # or any registered run(s), by key
+python dataAnalysis.py                  # processed cache → interactive views (run freely)
 ```
-`profileProcessing.py` reads the raw file named at the top of the script (optionally a
-profile index range); `dataAnalysis.py` loads the processed cache and opens an
-interactive PyVista 3D window (requires a display).
+Every experiment run is registered in `datasetConfig.py`: its raw capture, its PLC machine log, the
+material printed, the day and the sensor to read. Each run gets its own processed cache next to its raw
+file. Two lines in that file choose what the scripts work on:
 
-> **Note:** file paths and the sensor IP are currently hardcoded in the scripts.
-> See [TODO.md](TODO.md) for the plan to parameterise them.
+- `ACTIVE` — the one run processed and plotted by default;
+- `ACTIVE_RUNS` — several runs to look at together (empty = just `ACTIVE`). The heat-map then shows one
+  run at a time with a run switch, and the 2D plots get a "compare by: material / run" switch.
+
+`dataAnalysis.py` is a cell-based workbench (`# %%` cells): run the cells one at a time in an interactive
+window (VS Code / Jupyter). It opens PyVista 3D windows and matplotlib plots, so it needs a display.
+
+```bash
+pytest                                  # the test suite (synthetic data only; no sensor or display needed)
+```
+
+> **Note:** the sensor's UDP address and port are still set at the top of `rawProfileUdpCapturing.py`.
 
 ---
 
@@ -84,7 +98,7 @@ interactive PyVista 3D window (requires a display).
                                                               │
                                                               ▼
                                                         dataAnalysis.py
-                                                        (load cache → 3D plot)
+                                                        (load cache(s) → 3D + 2D plots)
 ```
 
 ## Where things live
@@ -116,6 +130,7 @@ interactive PyVista 3D window (requires a display).
 | Script                              | Role                                              |
 | ----------------------------------- | ------------------------------------------------- |
 | `rawProfileUdpCapturing.py`                   | Acquisition: sensor → HDF5                         |
+| `datasetConfig.py`                  | Run registry: every run's files + material, and which run(s) are active |
 | `profileProcessing.py`                | **Active** process step: raw → processed cache     |
-| `dataAnalysis.py`                   | **Active** plot step: processed cache → 3D view    |
+| `dataAnalysis.py`                   | **Active** plot step: processed cache(s) → 3D + 2D views |
 | `LidarProfileAnalysis_oldRegistration.py` | Legacy analysis using the registration path  |

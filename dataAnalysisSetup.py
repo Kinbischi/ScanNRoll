@@ -162,7 +162,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
     The runs follow each other in the order given; every profile carries its run key and material
     (`experiment`, `material`), and whatever is measured along the profile sequence stops at the change from
     one run to the next (`profileProcessingAlgorithms.capture_ids`). So the list can be handed to any 2D
-    plot like a single run, and the plot pools the runs.
+    plot like a single run; with several runs the plot offers to compare them by material or by run.
 
     Args:
         keys: run keys from `datasetConfig.EXPERIMENTS`. Default: `datasetConfig.ACTIVE_RUNS`, or just the
@@ -192,7 +192,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
     _run_cache.clear()
     _run_cache.update(kept)
     materials = list(dict.fromkeys(datasetConfig.get_experiment(key).material for key in keys))
-    what = f"Run {keys[0]}" if len(keys) == 1 else f"{len(keys)} runs pooled ({' + '.join(keys)})"
+    what = f"Run {keys[0]}" if len(keys) == 1 else f"{len(keys)} runs together ({' + '.join(keys)})"
     print(f"{what}: {len(pooled)} processed profiles, {'with points' if points else 'values only'}; "
           f"material: {' | '.join(materials)}")
     return pooled

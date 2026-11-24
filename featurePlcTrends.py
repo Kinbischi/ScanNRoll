@@ -27,6 +27,14 @@ Single vs multiple features (auto-switch):
 
 A **median/mean toggle** switches the central statistic everywhere (median with a 25-75 IQR band, or
 mean with a +/-std band); in the single stepwise view it just moves the central line on the box/violin.
+
+Several runs (compare view): when the list holds several runs (`dataAnalysisSetup.load_runs`), a
+**"compare by" radio** splits the data by **material** (the runs of a mix pooled) or by **run**, one colour
+per group (`compareGroups`). Colour then means the group, so ONE feature is shown at a time (ticking another
+feature replaces it). Stepwise: a **"groups as" radio** draws the groups either as lines on one axes
+(central value per level + band; "overlay") or as one box/violin panel per group on a shared y-axis
+("panels"). Continuous: the pooled density in grey with one trend line + band per group. One run, or one
+group, draws exactly the views described above.
 """
 import logging
 
@@ -35,6 +43,7 @@ import numpy as np
 from matplotlib.widgets import CheckButtons, RadioButtons
 from scipy.stats import spearmanr
 
+from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_count
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
@@ -90,6 +99,8 @@ DEFECT_FEATURES = ("defectLength",)                    # per defect (run of flat
 RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES
 MAX_RUN_LENGTH_MM = 500.0   # runs longer than 0.5 m are dropped (a long continuous filament/defect isn't interesting)
 MIN_RUNS_FOR_BOX = 4        # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
+_LAYOUTS = ("overlay", "panels")  # stepwise compare view: the groups as lines on one axes / one box-plot panel each
+MAX_PANEL_COLUMNS = 4       # "panels" layout: up to this many groups in one row; more are split over two rows
 
 
 class FeaturePlcPlot:
@@ -127,6 +138,17 @@ class FeaturePlcPlot:
             raise ValueError("no printing profiles (belt idle, pump off or rollerbandSpeed missing everywhere)")
         keep = keep[::profile_step]
         profs = [profiles[int(i)] for i in keep]
+
+        # The groups compared when the list holds several runs: by material or by run (`compareGroups`); one
+        # group = everything, drawn as for a single run. Membership is kept per profile of the full list (the
+        # per-run tables index that) and per shown profile.
+        modes = COMPARE_BY if run_count(profiles) > 1 else COMPARE_BY[:1]
+        self._groups = {mode: compare_groups(profiles, mode) for mode in modes}
+        self._group_full = {mode: group_index(groups) for mode, groups in self._groups.items()}
+        self._group_kept = {mode: index[keep] for mode, index in self._group_full.items()}
+        self._compare = modes[0]
+        self._layout = _LAYOUTS[0]     # stepwise compare view: "overlay" or "panels"
+        self._panel_axes: list = []    # the axes of the "panels" layout (rebuilt on every render)
 
         self._kind = kind
         self._stat = "median"
@@ -246,19 +268,23 @@ class FeaturePlcPlot:
         lv = self._level[channel]
         return np.unique(lv[np.isfinite(lv)])
 
-    def _run_level_values(self, feature: str, channel: str) -> tuple[dict, dict]:
+    def _run_level_values(self, feature: str, channel: str, group: "int | None" = None) -> tuple[dict, dict]:
         """Per-run datapoints of a RUN_FEATURE grouped by the active channel's level.
 
         Returns `(per_level, counts)` mapping level -> list of per-run values / surviving-run count.
         A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one level of `channel`
         over its printing profiles, touches a transient of it, or has no printing profile with channel
-        data — so each surviving run sits at exactly one level.
+        data — so each surviving run sits at exactly one level. `group` (compare view) keeps only the
+        segments / defects of that group of the active "compare by" mode.
         """
         bucket = "segment" if feature in SEGMENT_FEATURES else "defect"
         chan, level, printing = self._full_chan[channel], self._full_level[channel], self._full_printing
+        member = self._group_full[self._compare]
         per_level: dict[float, list[float]] = {}
         counts: dict[float, int] = {}
         for idx, length_mm, values in self._runs[bucket]:
+            if group is not None and member[int(idx[0])] != group:
+                continue
             if length_mm > MAX_RUN_LENGTH_MM:
                 continue
             if not np.isfinite(values[feature]):  # this feature is absent on this run (e.g. no rupture) -> skip
@@ -351,6 +377,26 @@ class FeaturePlcPlot:
             self._shape_radio = RadioButtons(self._shape_ax, list(_SHAPES), active=_SHAPES.index(self._shape))
             self._shape_radio.on_clicked(self._on_shape)
 
+        # Compare view (several runs only): what to compare by and — stepwise — how to lay the groups out.
+        # In the bottom strip right of the x-axis label, which is free in both kinds.
+        self._compare_radio = None
+        self._layout_radio = None
+        if len(self._groups) > 1:
+            self._compare_ax = self.fig.add_axes((0.615, 0.008, 0.08, 0.058), frame_on=True)
+            self._compare_ax.set_title("compare by", fontsize=8)
+            self._compare_radio = RadioButtons(self._compare_ax, list(self._groups), active=0)
+            self._compare_radio.on_clicked(self._on_compare)
+            radios = [self._compare_radio]
+            if self._kind == "stepwise":
+                self._layout_ax = self.fig.add_axes((0.705, 0.008, 0.08, 0.058), frame_on=True)
+                self._layout_ax.set_title("groups as", fontsize=8)
+                self._layout_radio = RadioButtons(self._layout_ax, list(_LAYOUTS), active=0)
+                self._layout_radio.on_clicked(self._on_layout)
+                radios.append(self._layout_radio)
+            for radio in radios:
+                for t in radio.labels:
+                    t.set_fontsize(9)
+
     def _build_grouped_panel(self, region: tuple[float, float, float, float], keys: tuple[str, ...],
                              on_click, states: dict[str, bool], title: str,
                              box_size: int = 64) -> list[tuple[CheckButtons, list[str]]]:
@@ -384,12 +430,47 @@ class FeaturePlcPlot:
             top = body_bot - gap
         return out
 
-    def _on_show(self, _label: str) -> None:
-        # multi-select over every grouped feature panel (y-panel for continuous, feature panel for stepwise)
-        groups = self._y_groups if self._kind == "continuous" else self._show_groups
-        for cb, keys in groups:
+    def _feature_panels(self) -> list[tuple[CheckButtons, list[str]]]:
+        """The grouped feature check-box panels (y-panel for continuous, feature panel for stepwise)."""
+        return self._y_groups if self._kind == "continuous" else self._show_groups
+
+    def _on_show(self, label: str) -> None:
+        # multi-select over every grouped feature panel — single-select while several groups are compared
+        if self._suppress:
+            return
+        for cb, keys in self._feature_panels():
             for k, status in zip(keys, cb.get_status()):
                 self._visible[k] = bool(status)
+        if len(self._groups[self._compare]) > 1:
+            self._keep_one_feature(label)
+        self._render()
+
+    def _keep_one_feature(self, prefer: "str | None") -> None:
+        """Compare view: colour means the group, so only one feature can be shown. Untick every ticked
+        feature but one — `prefer` if it is ticked, else the first ticked. (Each corrective `set_active`
+        re-fires `_on_show`, hence the `_suppress` guard.)"""
+        shown = [f for f in self._features if self._visible[f]]
+        if len(shown) <= 1:
+            return
+        keep = prefer if prefer in shown else shown[0]
+        self._suppress = True
+        for cb, keys in self._feature_panels():
+            for i, k in enumerate(keys):
+                if self._visible[k] and k != keep:
+                    cb.set_active(i)
+                    self._visible[k] = False
+        self._suppress = False
+
+    def _on_compare(self, label: str) -> None:
+        """Radio callback: switch what is compared (material / run)."""
+        self._compare = label
+        if len(self._groups[label]) > 1:
+            self._keep_one_feature(None)
+        self._render()
+
+    def _on_layout(self, label: str) -> None:
+        """Radio callback (stepwise compare view): the groups as lines on one axes, or one panel per group."""
+        self._layout = label
         self._render()
 
     def _on_xpick(self, label: str) -> None:
@@ -430,7 +511,11 @@ class FeaturePlcPlot:
         The render kind is fixed by `self._kind`; the plot *type* still changes with the selection
         (single vs multiple features, box vs violin), so the axes are rebuilt from scratch each call.
         """
+        for panel in self._panel_axes:  # the panels of a previous "panels" render
+            panel.remove()
+        self._panel_axes = []
         self.ax.clear()
+        self.ax.set_frame_on(True)
         self.cax.clear()
         self.cax.set_visible(False)
         channel = self._channel
@@ -438,10 +523,17 @@ class FeaturePlcPlot:
         # profiles drop out of the per-level groups and the correlation) or any subject's values (continuous)
         x = self._level[channel] if self._kind == "stepwise" else self._phys[channel]
         visible = [f for f in self._features if self._visible[f]]
+        groups = self._groups[self._compare]
+        what = self._kind
+        in_panels = False
 
         if not visible:
             self.ax.text(0.5, 0.5, "no feature selected", ha="center", va="center",
                          transform=self.ax.transAxes, fontsize=13, color="0.4")
+        elif len(groups) > 1:  # compare view: one feature, one colour per group
+            visible = visible[:1]
+            in_panels = self._render_groups(x, visible[0], groups)
+            what = f"{self._kind}, by {self._compare}"
         elif self._kind == "stepwise":
             self._render_stepwise(x, visible)
         else:
@@ -449,9 +541,128 @@ class FeaturePlcPlot:
 
         chan_unit = FEATURE_DISPLAY[channel][2]
         self.ax.set_xlabel(f"{channel} [{chan_unit}]" if chan_unit else channel, fontsize=12)
-        self.ax.set_title(f"{('  '.join(visible)) or '—'}  vs  {channel}   ({self._kind})", fontsize=12)
-        self.ax.grid(True, alpha=0.3)
+        self.ax.set_title(f"{('  '.join(visible)) or '—'}  vs  {channel}   ({what})", fontsize=12)
+        if not in_panels:  # (in the panels layout the main axes is only the frame around the panels)
+            self.ax.grid(True, alpha=0.3)
         self.fig.canvas.draw_idle()
+
+    # --- compare view: several groups (materials / runs), one feature ---------------------------------
+    def _render_groups(self, x: np.ndarray, feature: str, groups: list[Group]) -> bool:
+        """Draw `feature` for every group of the active "compare by" mode. Returns True when it drew the
+        "panels" layout (the main axes is then only the frame around the panels)."""
+        member = self._group_kept[self._compare]  # group number of every shown profile
+        if self._kind == "continuous":
+            self._draw_groups_continuous(x, feature, groups, member)
+            return False
+        levels = self._levels(self._channel)
+        if self._layout == "panels":
+            self._draw_groups_panels(x, feature, groups, member, levels)
+            return True
+        self._draw_groups_overlay(x, feature, groups, member, levels)
+        self._apply_fixed_xaxis(levels)
+        return False
+
+    def _group_label(self, group: Group, r: float) -> str:
+        """Legend / panel title of a group: its label + its own Spearman r against the x subject."""
+        return f"{group.label}  r={r:+.2f}" if np.isfinite(r) else f"{group.label}  r=n/a"
+
+    def _group_spearman(self, feature: str, x: np.ndarray, member: np.ndarray, number: int) -> float:
+        """Spearman r of `feature` vs the x subject within group `number`: over its per-run points for a run
+        feature in the stepwise kind, else over its profiles."""
+        if self._kind == "stepwise" and feature in RUN_FEATURES:
+            per_level, _ = self._run_level_values(feature, self._channel, number)
+            xs = np.array([lv for lv, vals in per_level.items() for _ in vals])
+            ys = np.array([v for vals in per_level.values() for v in vals])
+            return self._spearman(xs, ys)
+        inside = member == number
+        return self._spearman(x[inside], self._phys[feature][inside])
+
+    def _band_name(self) -> str:
+        """What the shaded band around a central line is, per the stat toggle."""
+        return "median, 25-75 % band" if self._stat == "median" else "mean, ±std band"
+
+    def _set_feature_ylabel(self, feature: str) -> None:
+        """y-axis label: the feature in its real unit."""
+        unit = FEATURE_DISPLAY[feature][2]
+        self.ax.set_ylabel(f"{feature} [{unit}]" if unit else feature, fontsize=12)
+
+    def _draw_groups_overlay(self, x: np.ndarray, feature: str, groups: list[Group], member: np.ndarray,
+                             levels: np.ndarray) -> None:
+        """Stepwise compare view, "overlay": per group one line through its central value at every level
+        (per profile, or per segment / defect for a run feature at levels with > 3 of them) with its band."""
+        for number, group in enumerate(groups):
+            if feature in RUN_FEATURES:
+                pos, cen, blo, bhi = self._run_level_central(feature, self._channel, number)
+            else:
+                pos, cen, blo, bhi = self._regular_level_central(feature, x, levels, member == number)
+            if not pos:
+                continue
+            label = self._group_label(group, self._group_spearman(feature, x, member, number))
+            self.ax.plot(pos, cen, marker="o", lw=1.8, color=group.colour, label=label)
+            self.ax.fill_between(pos, blo, bhi, color=group.colour, alpha=0.15)
+        self._set_feature_ylabel(feature)
+        if self.ax.get_legend_handles_labels()[0]:
+            self.ax.legend(loc="best", fontsize=9, title=self._band_name(), title_fontsize=9)
+
+    def _draw_groups_panels(self, x: np.ndarray, feature: str, groups: list[Group], member: np.ndarray,
+                            levels: np.ndarray) -> None:
+        """Stepwise compare view, "panels": one box/violin panel per group (as the single view draws it),
+        laid out in a grid inside the main axes' frame and sharing one y-axis."""
+        self.ax.set_frame_on(False)
+        self.ax.set_xticks([])
+        self.ax.set_yticks([])
+        self._set_feature_ylabel(feature)
+        n = len(groups)
+        rows = 1 if n <= MAX_PANEL_COLUMNS else 2
+        columns = -(-n // rows)  # ceil
+        x0, y0, width, height = self.ax.get_position().bounds
+        left, bottom, top = 0.04, 0.055, 0.035   # room inside the frame for tick labels / panel titles
+        column_gap, row_gap = 0.008, 0.085
+        panel_w = (width - left - (columns - 1) * column_gap) / columns
+        panel_h = (height - bottom - top - (rows - 1) * row_gap) / rows
+        yv = self._phys[feature]
+        for number, group in enumerate(groups):
+            row, column = divmod(number, columns)
+            panel = self.fig.add_axes((x0 + left + column * (panel_w + column_gap),
+                                       y0 + bottom + (rows - 1 - row) * (panel_h + row_gap), panel_w, panel_h),
+                                      # one y-axis for all panels: the groups read against each other, and
+                                      # zooming one panel zooms them all
+                                      sharey=self._panel_axes[0] if self._panel_axes else None)
+            self._panel_axes.append(panel)
+            if feature in RUN_FEATURES:
+                self._draw_run_boxes(feature, self._channel, levels, panel, number, small=True)
+            else:
+                data = [(float(lv), yv[(x == lv) & np.isfinite(yv) & (member == number)]) for lv in levels]
+                data = [(lv, d) for lv, d in data if d.size]
+                if data:
+                    self._draw_box_or_violin([lv for lv, _ in data], [d for _, d in data], panel)
+            panel.set_title(self._group_label(group, self._group_spearman(feature, x, member, number)), fontsize=9)
+            panel.spines["top"].set_color(group.colour)  # the group's colour as a bar under its title (a light
+            panel.spines["top"].set_linewidth(4)         # shade is hard to read as title text)
+            self._apply_fixed_xaxis(levels, panel)
+            panel.tick_params(labelsize=7, labelleft=(column == 0))
+            panel.tick_params(axis="x", labelrotation=90)
+            panel.grid(True, alpha=0.3)
+
+    def _draw_groups_continuous(self, x: np.ndarray, feature: str, groups: list[Group],
+                                member: np.ndarray) -> None:
+        """Continuous compare view: where all the data lies as a grey density, and per group the trend
+        (central value per quantile bin of x) with its band."""
+        yv = self._phys[feature]
+        finite = np.isfinite(x) & np.isfinite(yv)
+        if np.any(finite):
+            self.ax.hexbin(x[finite], yv[finite], gridsize=40, cmap="Greys", mincnt=1, alpha=0.6)
+        for number, group in enumerate(groups):
+            inside = finite & (member == number)
+            centres, central, band_lo, band_hi = self._binned_trend(x[inside], yv[inside])
+            if not centres.size:
+                continue
+            self.ax.fill_between(centres, band_lo, band_hi, color=group.colour, alpha=0.12)
+            self.ax.plot(centres, central, color=group.colour, lw=2.0,
+                         label=self._group_label(group, self._spearman(x[inside], yv[inside])))
+        self._set_feature_ylabel(feature)
+        if self.ax.get_legend_handles_labels()[0]:
+            self.ax.legend(loc="best", fontsize=9, title=self._band_name() + " / bin", title_fontsize=9)
 
     def _render_stepwise(self, x: np.ndarray, visible: list[str]) -> None:
         """One channel level per x-tick. Single feature: a per-profile box/violin (regular) or a per-run
@@ -488,45 +699,61 @@ class FeaturePlcPlot:
             self._set_overlay_ylabel(scale)
         self._apply_fixed_xaxis(levels)
 
-    def _draw_box_or_violin(self, positions: list[float], data: list[np.ndarray]) -> None:
-        """Draw a box or violin (shape toggle) per level, its central line following the stat toggle."""
+    def _draw_box_or_violin(self, positions: list[float], data: list[np.ndarray],
+                            ax: "plt.Axes | None" = None) -> None:
+        """Draw a box or violin (shape toggle) per level, its central line following the stat toggle — on
+        `ax` (default: the main axes)."""
+        ax = self.ax if ax is None else ax
         width = 0.6 * float(np.min(np.diff(positions))) if len(positions) > 1 else 0.5
         if self._shape == "violin" and all(d.size >= 2 for d in data):  # KDE needs >=2 points
-            self.ax.violinplot(data, positions=positions, widths=width, showextrema=True,
-                               showmedians=(self._stat == "median"), showmeans=(self._stat == "mean"))
+            ax.violinplot(data, positions=positions, widths=width, showextrema=True,
+                          showmedians=(self._stat == "median"), showmeans=(self._stat == "mean"))
         else:
             box_kwargs = dict(positions=positions, widths=width, showfliers=True, manage_ticks=False)
             if self._stat == "mean":  # show the mean line, hide the (default) median line
                 box_kwargs.update(showmeans=True, meanline=True, medianprops={"linewidth": 0})
-            self.ax.boxplot(data, **box_kwargs)
+            ax.boxplot(data, **box_kwargs)
 
-    def _draw_run_single(self, feature: str, channel: str, levels: np.ndarray) -> None:
-        """Single run feature: box/violin from per-run values where a level has > 3 runs, plus an n=
-        count above every level (shown even where the box is suppressed)."""
-        per_level, counts = self._run_level_values(feature, channel)
+    def _draw_run_boxes(self, feature: str, channel: str, levels: np.ndarray, ax: plt.Axes,
+                        group: "int | None" = None, small: bool = False) -> bool:
+        """A run feature on `ax`: box/violin from per-run values where a level has > 3 runs, plus an n=
+        count above every level (shown even where the box is suppressed). `group` restricts it to one
+        group of the compare view; `small` writes the counts small and upright (narrow panels). Returns
+        whether any box was drawn."""
+        per_level, counts = self._run_level_values(feature, channel, group)
         positions = [float(lv) for lv in levels if counts.get(float(lv), 0) >= MIN_RUNS_FOR_BOX]
         if positions:
-            self._draw_box_or_violin(positions, [np.array(per_level[p]) for p in positions])
-        self._set_single_ylabel(feature, self._feature_spearman(feature, channel))
-        trans = self.ax.get_xaxis_transform()  # x in data coords, y in axes fraction
+            self._draw_box_or_violin(positions, [np.array(per_level[p]) for p in positions], ax)
+        trans = ax.get_xaxis_transform()  # x in data coords, y in axes fraction
         for lv in levels:
-            self.ax.text(float(lv), 0.99, f"n={counts.get(float(lv), 0)}", transform=trans,
-                         ha="center", va="top", fontsize=9, color="0.35")
+            ax.text(float(lv), 0.99, f"n={counts.get(float(lv), 0)}", transform=trans, ha="center", va="top",
+                    fontsize=7 if small else 9, rotation=90 if small else 0, color="0.35")
+        return bool(positions)
 
-    def _regular_level_central(self, feature: str, xr: np.ndarray, levels: np.ndarray):
-        """Per-level (central, band-low, band-high) of a per-profile feature over its profiles."""
+    def _draw_run_single(self, feature: str, channel: str, levels: np.ndarray) -> None:
+        """Single run feature on the main axes (see `_draw_run_boxes`), with its y-label and Spearman r."""
+        self._draw_run_boxes(feature, channel, levels, self.ax)
+        self._set_single_ylabel(feature, self._feature_spearman(feature, channel))
+
+    def _regular_level_central(self, feature: str, xr: np.ndarray, levels: np.ndarray,
+                               within: "np.ndarray | None" = None):
+        """Per-level (central, band-low, band-high) of a per-profile feature over its profiles — only those
+        selected by the bool mask `within`, if given (one group of the compare view)."""
         yv = self._phys[feature]
         pos, cen, blo, bhi = [], [], [], []
         for lv in levels:
             sel = (xr == lv) & np.isfinite(yv)
+            if within is not None:
+                sel &= within
             if np.any(sel):
                 c, band_lo, band_hi = self._central(yv[sel])
                 pos.append(float(lv)); cen.append(c); blo.append(band_lo); bhi.append(band_hi)
         return pos, cen, blo, bhi
 
-    def _run_level_central(self, feature: str, channel: str):
-        """Per-level (central, band) of a run feature over its per-run values, at levels with > 3 runs."""
-        per_level, counts = self._run_level_values(feature, channel)
+    def _run_level_central(self, feature: str, channel: str, group: "int | None" = None):
+        """Per-level (central, band) of a run feature over its per-run values, at levels with > 3 runs
+        (`group`: only that group's segments / defects)."""
+        per_level, counts = self._run_level_values(feature, channel, group)
         pos, cen, blo, bhi = [], [], [], []
         for lv in sorted(per_level):
             if counts[lv] >= MIN_RUNS_FOR_BOX:
@@ -548,15 +775,16 @@ class FeaturePlcPlot:
         r = self._feature_spearman(feature, channel)
         return f"{feature}  r={r:+.2f}" if np.isfinite(r) else f"{feature}  r=n/a"
 
-    def _apply_fixed_xaxis(self, levels: np.ndarray) -> None:
+    def _apply_fixed_xaxis(self, levels: np.ndarray, ax: "plt.Axes | None" = None) -> None:
         """Tick the channel's full level set with a fixed xlim, so the axis doesn't move between
-        features or when some levels have no datapoint."""
+        features or when some levels have no datapoint — on `ax` (default: the main axes)."""
         if levels.size == 0:
             return
-        self.ax.set_xticks(levels)
-        self.ax.set_xticklabels([f"{lv:g}" for lv in levels])
+        ax = self.ax if ax is None else ax
+        ax.set_xticks(levels)
+        ax.set_xticklabels([f"{lv:g}" for lv in levels])
         gap = float(np.min(np.diff(levels))) if levels.size > 1 else 1.0
-        self.ax.set_xlim(float(levels[0]) - 0.7 * gap, float(levels[-1]) + 0.7 * gap)
+        ax.set_xlim(float(levels[0]) - 0.7 * gap, float(levels[-1]) + 0.7 * gap)
 
     def _render_continuous(self, x: np.ndarray, visible: list[str]) -> None:
         """Hexbin density + central trend for a single feature (real units); normalised central lines

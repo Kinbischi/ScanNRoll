@@ -10,6 +10,11 @@ Segment / PLC) toggles each curve's visibility ("show", tinted to match its curv
 smoothed ("smooth"); a slider sets the smoothing window. Complements the 3D filament heat-map
 (`profile3Dplotting.plot_feature_heatmap`), which colours one feature at a time in space; here many
 features are compared as time series.
+
+When the list holds several runs (`dataAnalysisSetup.load_runs`), ONE run is shown at a time and a "run"
+radio switches between them: a time series cannot be pooled, because every run has its own speed schedule.
+The time axis restarts at each run's first profile; the 0-1 scale of each feature is fixed over all the
+runs loaded, so the normalised curves of different runs are comparable.
 """
 import logging
 
@@ -18,6 +23,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.widgets import CheckButtons, RadioButtons, Slider
 
+from compareGroups import compare_groups
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profilePointsClass import profileData
 
@@ -133,12 +139,18 @@ class FeatureComparisonPlot:
         times = np.array([np.nan if p.arrivalTime is None else float(p.arrivalTime) for p in profs])
         if not np.any(np.isfinite(times)):
             raise ValueError("profiles have no arrivalTime; reprocess the cache to populate it")
-        self._x = (times - np.nanmin(times)) / _SECONDS_PER[time_unit]
+        # Several runs in the list: one is shown at a time (`_select_run`). `_all_*` hold every run's
+        # values; `_x` / `_phys` the shown run's.
+        self._runs = compare_groups(profs, "run")
+        self._run_materials = [profs[int(np.flatnonzero(run.mask)[0])].material or "" for run in self._runs]
+        self._all_times = times
+        self._time_unit = time_unit
+        self._all_phys: dict[str, np.ndarray] = {f: _feature_values(profs, f) for f in self.features}
 
         # per-feature state (smoothing state + window set BEFORE the curve loop so a feature can open
         # pre-smoothed — the curves are drawn through _series, which honours _smoothed/_window)
-        self._phys: dict[str, np.ndarray] = {}   # physical values
-        self._scale: dict[str, tuple[float, float]] = {}  # (lo, hi) from RAW values, fixed
+        self._phys: dict[str, np.ndarray] = {}   # physical values of the run shown
+        self._scale: dict[str, tuple[float, float]] = {}  # (lo, hi) from RAW values of all runs, fixed
         self._lines: dict[str, Line2D] = {}
         self._smoothed: dict[str, bool] = {f: f in initial_smooth for f in self.features}
         self._window = max(1, int(smooth_window_init))
@@ -155,9 +167,9 @@ class FeatureComparisonPlot:
         # --- curves (fixed raw scale; drawn via _series so pre-smoothed features open smoothed) ---
         labels = []
         for f in self.features:
-            phys = _feature_values(profs, f)
-            self._phys[f] = phys
-            self._scale[f] = _scale_range(phys, clip_percentile)
+            self._scale[f] = _scale_range(self._all_phys[f], clip_percentile)
+        self._select_run(0)
+        for f in self.features:
             (line,) = self.ax.plot(self._x, self._series(f), lw=2.0)
             line.set_visible(f in initial)
             self._lines[f] = line
@@ -194,6 +206,18 @@ class FeatureComparisonPlot:
         for t in self._ymode_radio.labels:
             t.set_fontsize(9)
         self._ymode_radio.on_clicked(self._on_ymode)
+
+        # run selector (several runs only): bottom right, in the strip below the legend
+        self._run_radio = None
+        if len(self._runs) > 1:
+            run_ax = self.fig.add_axes((0.70, 0.005, 0.12, min(0.17, 0.02 + 0.024 * len(self._runs))),
+                                       frame_on=True)
+            run_ax.set_title("run", fontsize=9, pad=2)
+            self._run_radio = RadioButtons(run_ax, [run.label for run in self._runs], active=0)
+            for t in self._run_radio.labels:
+                t.set_fontsize(8)
+            self._run_radio.on_clicked(self._on_run)
+            self._title_run(0)
 
         self._apply_display()  # set the initial y-axis (real units vs normalised) for the initial selection
         logger.info("Comparing %d features over %d profiles (step %d)",
@@ -247,12 +271,36 @@ class FeatureComparisonPlot:
             self._smooth_groups.append((smooth_cb, feats))
             top = body_bot - gap
 
+    def _select_run(self, index: int) -> None:
+        """Make run `index` the one shown: its values per feature and its time axis from its first profile."""
+        inside = self._runs[index].mask
+        t = self._all_times[inside]
+        self._x = (t - np.nanmin(t)) / _SECONDS_PER[self._time_unit]
+        self._phys = {f: self._all_phys[f][inside] for f in self.features}
+
+    def _title_run(self, index: int) -> None:
+        """Name the run shown (and its material) above the plot."""
+        material = f"  ({self._run_materials[index]})" if self._run_materials[index] else ""
+        self.ax.set_title(f"{self._runs[index].label}{material}", fontsize=12)
+
+    def _on_run(self, label: str) -> None:
+        """Run radio: show another run — same features, smoothing and y-axis mode, its own time axis."""
+        index = [run.label for run in self._runs].index(label)
+        self._select_run(index)
+        for f in self.features:
+            self._lines[f].set_xdata(self._x)  # (the y data follows in _apply_display, same length)
+        self._apply_display()
+        self.ax.set_xlim(0.0, float(np.nanmax(self._x)))
+        self._title_run(index)
+        self.fig.canvas.draw_idle()
+
     def _label(self, f: str) -> str:
-        """Legend label: the scale range that maps to 0-1 plus the true min-max (reveals outliers)."""
+        """Legend label: the scale range that maps to 0-1 plus the true min-max (reveals outliers) — both
+        over every run loaded."""
         lo, hi = self._scale[f]
         unit = FEATURE_DISPLAY[f][2]
         suffix = f" {unit}" if unit else ""
-        phys = self._phys[f]
+        phys = self._all_phys[f]
         tmin, tmax = np.nanmin(phys), np.nanmax(phys)
         return f"{f}   scale[{lo:.3g}-{hi:.3g}{suffix}]   true[{tmin:.3g}-{tmax:.3g}]"
 
@@ -365,7 +413,8 @@ def compare_features(profiles: list[profileData], features: tuple[str, ...],
     (tinted to match each curve) and a neutral "smooth" column; the slider sets the smoothing window
     (samples, 1 = raw). Each legend entry shows both `scale[lo-hi unit]` (what maps to 0-1) and
     `true[min-max]` (real extremes, so a clipped outlier shows as true max >> scale hi), and its text is
-    bold while the curve is shown. x-axis is time from the first profile (`arrivalTime`).
+    bold while the curve is shown. x-axis is time from the first profile (`arrivalTime`). A list holding
+    several runs shows one run at a time, picked with a "run" radio (each run on its own time axis).
 
     Args:
         profiles: processed profiles (need `arrivalTime`).

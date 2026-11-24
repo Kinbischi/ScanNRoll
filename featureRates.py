@@ -19,6 +19,10 @@ ramp-down or a momentary blip (held for under `MIN_LEVEL_DWELL_S`) are no level,
 stretch add to no bar — otherwise every ramp step would become a bar of its own with a rate of "one event /
 a few mm".
 
+When the list holds several runs (`dataAnalysisSetup.load_runs`), a "compare by" radio splits the bars by
+**material** (the runs of a mix pooled) or by **run**: one bar per group at every speed level, side by side
+in the group's colour (`compareGroups`). One run, or one group, draws exactly the single-colour plot.
+
 Each metric is a small function in `RATE_METRICS` mapping the shared `_RateContext` to `{speed: (value, n)}`;
 add an entry to extend the plot (a reusable "channel" for any per-speed rate/fraction). Shipped metrics:
 - `neckRate`         necks per metre of filament (pooled from the per-profile `segmentNeck` marker)
@@ -35,6 +39,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import RadioButtons
 
+from compareGroups import COMPARE_BY, compare_groups, run_count
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     DEPOSITION_SPEED, IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask,
@@ -44,6 +49,8 @@ from profileProcessingAlgorithms import (
 logger = logging.getLogger(__name__)
 
 _BAR_COLOUR = "indianred"
+_GROUP_BAR_SPAN = 0.8          # share of a level's slot filled by its groups' bars (compare view)
+_MAX_GROUPS_WITH_VALUES = 3    # compare view: up to this many groups each bar is labelled "value (n=..)"; more -> only n
 
 # The belt speed the profiles are grouped by: radio label -> profile field. "deposition" (default) = the
 # speed the cross-section was laid down at, which is what shaped it; "scan" = the speed while it was scanned
@@ -140,35 +147,55 @@ RATE_METRICS: "dict[str, tuple[str, str, object]]" = {
 
 
 class FeatureRatePlot:
-    """Interactive bar plot: one pooled RATE per belt-speed level. Left radios switch the metric (RATE_METRICS)
-    and the speed the profiles are grouped by (SPEED_BASES: at deposition / at the scan)."""
+    """Interactive bar plot: one pooled RATE per belt-speed level. Left radios switch the metric (RATE_METRICS),
+    the speed the profiles are grouped by (SPEED_BASES: at deposition / at the scan) and — when the list holds
+    several runs — what is compared (COMPARE_BY: one bar per material or per run at each level)."""
 
     def __init__(self, profiles: list[profileData], metrics: dict = RATE_METRICS,
                  initial: str = "neckRate", idle_speed: float = IDLE_SPEED) -> None:
         if not metrics:
             raise ValueError("no rate metrics given")
-        # one context per speed basis; a basis without any level (e.g. no deposition speed in an old cache)
-        # is not offered
-        contexts = {basis: _RateContext(profiles, field, idle_speed) for basis, field in SPEED_BASES.items()}
-        self._ctx = {basis: ctx for basis, ctx in contexts.items() if ctx.levels}
-        if not self._ctx:
+        # the groups compared: by material and by run when several runs are loaded, else one group (everything)
+        modes = COMPARE_BY if run_count(profiles) > 1 else COMPARE_BY[:1]
+        self._groups = {mode: compare_groups(profiles, mode) for mode in modes}
+        self._compare = modes[0]
+        # One context + every metric per (compare mode, group, speed basis), all precomputed so each radio
+        # switches at once: _results[mode, group number, basis] = {metric: {level: (value, n)}}.
+        self._ctx: dict = {}
+        self._results: dict = {}
+        for mode, groups in self._groups.items():
+            for number, group in enumerate(groups):
+                members = [p for p, inside in zip(profiles, group.mask) if inside]
+                for basis, field in SPEED_BASES.items():
+                    ctx = _RateContext(members, field, idle_speed)
+                    self._ctx[mode, number, basis] = ctx
+                    self._results[mode, number, basis] = {name: fn(ctx) for name, (_, _, fn) in metrics.items()}
+        # a basis without any level in any group (e.g. no deposition speed in an old cache) is not offered
+        self._bases = [basis for basis in SPEED_BASES
+                       if any(ctx.levels for (_, _, b), ctx in self._ctx.items() if b == basis)]
+        if not self._bases:
             raise ValueError("no printing profiles on a speed level (belt idle, pump off or speed missing)")
-        self._bases = list(self._ctx)
         self._basis = self._bases[0]
         self._metrics = metrics
         self._names = list(metrics)
         self._active = initial if initial in metrics else self._names[0]
-        # precompute every metric for every speed basis: {basis: {metric: {level: (value, n)}}}
-        self._results = {basis: {name: fn(ctx) for name, (_, _, fn) in metrics.items()}
-                         for basis, ctx in self._ctx.items()}
-        logger.info("Feature rates: %s, %d metrics",
-                    ", ".join(f"{len(ctx.levels)} {basis}-speed levels" for basis, ctx in self._ctx.items()),
-                    len(self._names))
+        logger.info("Feature rates: %s; %d metrics; %s",
+                    ", ".join(f"{len(self._levels(modes[0], basis))} {basis}-speed levels" for basis in self._bases),
+                    len(self._names),
+                    ", ".join(f"{len(groups)} group(s) by {mode}" for mode, groups in self._groups.items()))
         self._build_figure()
         self._render()
 
+    def _levels(self, mode: str, basis: str) -> list[float]:
+        """Every speed level any group of `mode` has on `basis`, sorted — the bars' x positions."""
+        found: set[float] = set()
+        for number in range(len(self._groups[mode])):
+            found.update(self._ctx[mode, number, basis].levels)
+        return sorted(found)
+
     def _build_figure(self) -> None:
-        """Main bar axes + two left radios: the metric (one entry per RATE_METRICS) and the speed basis."""
+        """Main bar axes + the left radios: the metric (one entry per RATE_METRICS), the speed basis and —
+        with several runs — what is compared."""
         self.fig = plt.figure(figsize=(11, 6))
         self.ax = self.fig.add_axes((0.30, 0.12, 0.66, 0.80))
         self._radio_ax = self.fig.add_axes((0.02, 0.45, 0.22, 0.32), frame_on=True)
@@ -180,6 +207,17 @@ class FeatureRatePlot:
         self._basis_ax.set_title("belt speed at", fontsize=9)
         self._basis_radio = RadioButtons(self._basis_ax, self._bases, active=0)
         self._basis_radio.on_clicked(self._on_basis)
+        self._compare_radio = None
+        if len(self._groups) > 1:  # several runs: choose what the bars are split by
+            self._compare_ax = self.fig.add_axes((0.02, 0.80, 0.22, 0.14), frame_on=True)
+            self._compare_ax.set_title("compare by", fontsize=9)
+            self._compare_radio = RadioButtons(self._compare_ax, list(self._groups), active=0)
+            self._compare_radio.on_clicked(self._on_compare)
+
+    def _on_compare(self, label: str) -> None:
+        """Radio callback: switch what is compared (material / run) and re-render."""
+        self._compare = label
+        self._render()
 
     def _on_pick(self, label: str) -> None:
         """Radio callback: switch the active metric by its display label and re-render."""
@@ -195,27 +233,59 @@ class FeatureRatePlot:
         self._render()
 
     def _render(self) -> None:
-        """Draw the active metric as one bar per speed level, annotated with its value and n (event/sample count)."""
+        """Draw the active metric as one bar per speed level, annotated with its value and n (event/sample
+        count) — or, with several groups compared, one bar per group side by side at each level."""
         self.ax.clear()
         display, unit, _ = self._metrics[self._active]
-        ctx = self._ctx[self._basis]
-        result = self._results[self._basis][self._active]
-        levels = ctx.levels
+        groups = self._groups[self._compare]
+        levels = self._levels(self._compare, self._basis)
         xs = np.arange(len(levels))
-        vals = np.array([result[lv][0] for lv in levels], float)
-        counts = [result[lv][1] for lv in levels]
-        self.ax.bar(xs, np.where(np.isfinite(vals), vals, 0.0), color=_BAR_COLOUR, width=0.7)
-        top = float(np.nanmax(vals)) if np.isfinite(vals).any() else 1.0
-        for x, v, n in zip(xs, vals, counts):
-            txt = f"{v:.1f}\n(n={n})" if np.isfinite(v) else f"n/a\n(n={n})"
-            self.ax.text(x, (v if np.isfinite(v) else 0.0) + top * 0.02, txt, ha="center", va="bottom", fontsize=8)
+        if len(groups) == 1:
+            self._draw_bars(xs, levels, 0, _BAR_COLOUR, 0.7, with_value=True)
+            title = f"Per-speed {display}: pooled over all filament/runs at each speed  (n = event / sample count)"
+        else:
+            width = _GROUP_BAR_SPAN / len(groups)
+            with_value = len(groups) <= _MAX_GROUPS_WITH_VALUES
+            for number, group in enumerate(groups):
+                offset = (number - (len(groups) - 1) / 2.0) * width
+                self._draw_bars(xs + offset, levels, number, group.colour, width, with_value, label=group.label)
+            self.ax.legend(loc="best", fontsize=8, title=f"by {self._compare}", title_fontsize=8)
+            title = f"Per-speed {display} by {self._compare}  (n = event / sample count; no bar = level not in that group)"
         self.ax.set_xticks(xs)
         self.ax.set_xticklabels([f"{lv:g}" for lv in levels])
-        self.ax.set_xlabel(f"{ctx.speed_field} (m/s)  —  belt speed at the {self._basis}")
+        self.ax.set_xlabel(f"{SPEED_BASES[self._basis]} (m/s)  —  belt speed at the {self._basis}")
         self.ax.set_ylabel(f"{display}  ({unit})")
-        self.ax.set_title(f"Per-speed {display}: pooled over all filament/runs at each speed  (n = event / sample count)")
-        self.ax.margins(y=0.15)
+        self.ax.set_title(title)
+        self.ax.margins(y=0.15 if len(groups) == 1 else 0.30)  # (upright labels need more headroom)
         self.fig.canvas.draw_idle()
+
+    def _draw_bars(self, xs: np.ndarray, levels: list[float], number: int, colour: object, width: float,
+                   with_value: bool, label: "str | None" = None) -> None:
+        """One group's bars at `xs` (one per level; none where the group has no such level), each annotated
+        with its n — and its value when `with_value`. With a `label` (compare view: narrow bars side by
+        side) the annotation is one upright line, so neighbouring bars' texts do not run into each other."""
+        result = self._results[self._compare, number, self._basis][self._active]
+        have = np.array([lv in result for lv in levels])
+        vals = np.array([result[lv][0] if lv in result else np.nan for lv in levels], float)
+        self.ax.bar(xs[have], np.where(np.isfinite(vals[have]), vals[have], 0.0), color=colour, width=width,
+                    label=label)
+        shown = [r[self._active] for (mode, _, basis), r in self._results.items()
+                 if mode == self._compare and basis == self._basis]
+        finite = [v for r in shown for v, _ in r.values() if np.isfinite(v)]
+        top = max(finite) if finite else 1.0  # tallest bar on show: sets the gap between a bar and its text
+        for x, lv, v in zip(xs, levels, vals):
+            if lv not in result:
+                continue
+            n = result[lv][1]
+            compare = label is not None
+            if not with_value:
+                txt = f"n={n}"
+            elif compare:
+                txt = f"{v:.1f} (n={n})" if np.isfinite(v) else f"n/a (n={n})"
+            else:
+                txt = f"{v:.1f}\n(n={n})" if np.isfinite(v) else f"n/a\n(n={n})"
+            self.ax.text(x, (v if np.isfinite(v) else 0.0) + top * 0.02, txt, ha="center", va="bottom",
+                         fontsize=7 if compare else 8, rotation=90 if compare else 0)
 
     def show(self) -> None:
         plt.show()
