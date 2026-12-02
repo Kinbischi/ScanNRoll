@@ -9,6 +9,15 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Stepwise feature-vs-PLC plot: a count strip under the plot shows how many segments each speed level
+  rests on** (`featurePlcTrends.py`, `_level_counts` / `_draw_count_strip`). Same speed axis (zoom-linked),
+  log count scale so a level resting on one segment stays visible next to one resting on 80. It counts exactly
+  what is drawn: for a segment/gap feature the per-run datapoints (≤ 500 mm, on one level; a light bar = fewer
+  than 4, so no box), for a per-profile feature the segments its profiles come from — e.g. Exp1Good's widthFlank
+  box at 0.07 m/s rests on 1 segment (the continuous filament), at 0.10 on 3, at 0.13–0.22 on 31–39. Several
+  features or compare groups get one bar each per level, in their colours. The "panels" layout has no strip;
+  its panels write `n=` for per-profile features now too. The single view's `n=` text moved into the strip.
+  Plot numbers unchanged (baseline IDENTICAL).
 - **Heat map: discrete features show which colour is which value** (`profile3Dplotting.py`,
   `_discrete_ticks` / `_set_bar_ticks`). The colour bar labels the exact values instead of numeric ticks:
   0/1 flags read "no" / "yes", the phase code "head" / "body" / "rupture", the belt speeds their plateau levels

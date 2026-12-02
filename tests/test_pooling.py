@@ -107,3 +107,11 @@ def test_run_tags_are_not_stored_and_scalars_only_skips_the_points(tmp_path) -> 
     assert [p.widthOuter for p in values_only] == [p.widthOuter for p in full]
     assert [p.name for p in values_only] == [p.name for p in full]
     assert values_only[3].x.size == 0 and values_only[3].z.size == 0 and values_only[3].floorMask is None
+
+
+def test_segment_numbers_never_span_a_run_change() -> None:
+    # the stepwise count strip counts the segments a level's profiles come from by these numbers
+    from featurePlcTrends import _segment_ids
+    seg = np.array([True, True, False, True, True, True])
+    capture = np.array([0, 0, 0, 0, 1, 1])  # the last filament continues across the run change -> two segments
+    assert _segment_ids(seg, capture).tolist() == [0, 0, -1, 1, 2, 2]

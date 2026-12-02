@@ -16,6 +16,10 @@ and — in the stepwise view — a box/violin shape toggle. In the continuous vi
 category-grouped (Geometry / Segment / PLC). Complements `featureComparison` (feature-vs-time) and the
 3D heat-map (`profile3Dplotting.plot_feature_heatmap`).
 
+Stepwise also draws a **count strip** under the plot, on the same speed axis: per level, how many segments (or
+gaps) the drawn numbers rest on — the per-run datapoints of a segment/defect feature, or the segments the
+profiles of a per-profile feature come from (see `FeaturePlcPlot._level_counts`).
+
 Single vs multiple features (auto-switch):
 - **one** feature shown -> the rich single-feature view in real units: a box or violin per level
   (stepwise), or a hexbin density + central-per-bin trend + spread band (continuous).
@@ -40,6 +44,7 @@ import logging
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import NullLocator, ScalarFormatter
 from matplotlib.widgets import CheckButtons, RadioButtons
 from scipy.stats import spearmanr
 
@@ -101,6 +106,16 @@ MAX_RUN_LENGTH_MM = 500.0   # runs longer than 0.5 m are dropped (a long continu
 MIN_RUNS_FOR_BOX = 4        # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
 _LAYOUTS = ("overlay", "panels")  # stepwise compare view: the groups as lines on one axes / one box-plot panel each
 MAX_PANEL_COLUMNS = 4       # "panels" layout: up to this many groups in one row; more are split over two rows
+
+# Figure layout (figure fractions). Stepwise draws a COUNT STRIP under the plot on the same speed axis: how many
+# segments (or gaps) each level's numbers rest on (`_level_counts`) — the main axes then starts above it. The
+# "panels" layout has no strip (its columns cannot share one axis); each panel writes its counts as n= instead.
+_MAIN_RECT = (0.26, 0.12, 0.52, 0.80)          # main axes (continuous; stepwise "panels" frame)
+_MAIN_ABOVE_STRIP = (0.26, 0.275, 0.52, 0.645)  # main axes above the count strip (stepwise)
+_STRIP_RECT = (0.26, 0.12, 0.52, 0.12)          # the count strip
+_COUNT_COLOUR = "0.45"      # strip bar colour when one thing is counted (several: the line / group colours)
+_COUNT_BAR_SPAN = 0.8       # share of the narrowest level gap that one level's bars fill together
+_COUNT_AXIS_FLOOR = 0.7     # bottom of the strip's log count axis (just under 1, so a count of 1 shows as a bar)
 
 
 class FeaturePlcPlot:
@@ -194,6 +209,7 @@ class FeaturePlcPlot:
             # list (the printing filter + decimation break run contiguity). Also keep the full channel arrays
             # + printing mask so each run's channel level(s) can be looked up per active channel.
             self._build_run_table(profiles, channels, printing)
+            self._seg_id = self._full_seg_id[keep]  # segment number of every shown profile (-1 = not in one)
 
         logger.info("Feature-vs-PLC (%s): %d printing profiles (step %d), %d x-options, %d y-options",
                     kind, len(profs), profile_step, len(self._x_options), len(self._y_options))
@@ -212,6 +228,7 @@ class FeaturePlcPlot:
         """
         seg = _segment_mask(profiles)  # cleaned isSegment — segments vs defect gaps
         capture = capture_ids(profiles)  # several runs in one list: a segment / gap ends where its run ends
+        self._full_seg_id = _segment_ids(seg, capture)  # for counting the segments a level's profiles come from
         self._full_chan = {c: _feature_values(profiles, c) for c in channels}
         self._full_printing = printing
         self._runs = {"segment": [], "defect": []}
@@ -333,7 +350,9 @@ class FeaturePlcPlot:
         axes, via two category-grouped CheckButtons panels: y (multi-select) left, x (single-select,
         enforced in `_on_xpick`) right."""
         self.fig = plt.figure(figsize=(16, 8.5))
-        self.ax = self.fig.add_axes((0.26, 0.12, 0.52, 0.80))
+        self.ax = self.fig.add_axes(_MAIN_RECT)
+        # stepwise: the count strip under the plot, on the same speed axis (zooming one moves the other)
+        self._count_ax = (self.fig.add_axes(_STRIP_RECT, sharex=self.ax) if self._kind == "stepwise" else None)
         self.cax = self.fig.add_axes((0.795, 0.12, 0.015, 0.80))  # hexbin colour bar (continuous only)
         self._stat_ax = self.fig.add_axes((0.855, 0.08, 0.14, 0.15), frame_on=True)
         self._stat_ax.set_title("stat", fontsize=11)
@@ -526,6 +545,15 @@ class FeaturePlcPlot:
         groups = self._groups[self._compare]
         what = self._kind
         in_panels = False
+        # stepwise: the count strip under the plot, unless nothing is shown or the groups are drawn as panels.
+        # Laid out before drawing, since the panels are placed inside the main axes' frame.
+        strip = (self._count_ax is not None and bool(visible)
+                 and not (len(groups) > 1 and self._layout == "panels"))
+        if self._count_ax is not None:
+            self._count_ax.clear()  # after the main axes: re-links the shared speed axis to it
+            self._count_ax.set_visible(strip)
+            self.ax.set_position(_MAIN_ABOVE_STRIP if strip else _MAIN_RECT)
+        counted: list[tuple[str, "str | tuple", "int | None"]] = []  # (feature, colour, group) for the strip
 
         if not visible:
             self.ax.text(0.5, 0.5, "no feature selected", ha="center", va="center",
@@ -534,13 +562,21 @@ class FeaturePlcPlot:
             visible = visible[:1]
             in_panels = self._render_groups(x, visible[0], groups)
             what = f"{self._kind}, by {self._compare}"
+            counted = [(visible[0], group.colour, number) for number, group in enumerate(groups)]
         elif self._kind == "stepwise":
-            self._render_stepwise(x, visible)
+            counted = self._render_stepwise(x, visible)
         else:
             self._render_continuous(x, visible)
 
         chan_unit = FEATURE_DISPLAY[channel][2]
-        self.ax.set_xlabel(f"{channel} [{chan_unit}]" if chan_unit else channel, fontsize=12)
+        xlabel = f"{channel} [{chan_unit}]" if chan_unit else channel
+        if strip:  # the strip carries the speed ticks and the axis label
+            self._draw_count_strip(counted, self._levels(channel))
+            self.ax.tick_params(labelbottom=False)
+            self._count_ax.set_xlabel(xlabel, fontsize=12)
+        else:
+            self.ax.tick_params(labelbottom=True)
+            self.ax.set_xlabel(xlabel, fontsize=12)
         self.ax.set_title(f"{('  '.join(visible)) or '—'}  vs  {channel}   ({what})", fontsize=12)
         if not in_panels:  # (in the panels layout the main axes is only the frame around the panels)
             self.ax.grid(True, alpha=0.3)
@@ -637,6 +673,7 @@ class FeaturePlcPlot:
                 data = [(lv, d) for lv, d in data if d.size]
                 if data:
                     self._draw_box_or_violin([lv for lv, _ in data], [d for _, d in data], panel)
+                _write_level_counts(panel, levels, self._level_counts(feature, levels, number)[0], small=True)
             panel.set_title(self._group_label(group, self._group_spearman(feature, x, member, number)), fontsize=9)
             panel.spines["top"].set_color(group.colour)  # the group's colour as a bar under its title (a light
             panel.spines["top"].set_linewidth(4)         # shade is hard to read as title text)
@@ -665,13 +702,15 @@ class FeaturePlcPlot:
         if self.ax.get_legend_handles_labels()[0]:
             self.ax.legend(loc="best", fontsize=9, title=self._band_name() + " / bin", title_fontsize=9)
 
-    def _render_stepwise(self, x: np.ndarray, visible: list[str]) -> None:
+    def _render_stepwise(self, x: np.ndarray, visible: list[str]) -> list[tuple[str, str, None]]:
         """One channel level per x-tick. Single feature: a per-profile box/violin (regular) or a per-run
-        box/violin with n= counts (run features). Several: normalised central+/-band lines. The x-axis is
-        fixed to the channel's full level set regardless of which levels actually have a datapoint."""
+        box/violin (run features). Several: normalised central+/-band lines. The x-axis is fixed to the
+        channel's full level set regardless of which levels actually have a datapoint. Returns what the count
+        strip counts: (feature, colour, None) per feature drawn."""
         channel = self._channel
         xr = x  # already the per-profile level (rounded; NaN where the channel was not on a level)
         levels = self._levels(channel)
+        counted: list[tuple[str, str, None]] = []
         if len(visible) == 1:
             f = visible[0]
             if f in RUN_FEATURES:
@@ -683,6 +722,7 @@ class FeaturePlcPlot:
                 if groups:
                     self._draw_box_or_violin([lv for lv, _ in groups], [d for _, d in groups])
                 self._set_single_ylabel(f, self._spearman(x, yv))
+            counted.append((f, _COUNT_COLOUR, None))
         else:
             scale = shared_unit(visible) if self._ymode == "keep" else None
             for f in visible:
@@ -697,8 +737,10 @@ class FeaturePlcPlot:
                 line, = self.ax.plot(pos, y, marker="o", lw=1.5,
                                      label=self._step_legend_label(f, channel))
                 self.ax.fill_between(pos, ylo, yhi, color=line.get_color(), alpha=0.15)
+                counted.append((f, line.get_color(), None))
             self._set_overlay_ylabel(scale)
         self._apply_fixed_xaxis(levels)
+        return counted
 
     def _draw_box_or_violin(self, positions: list[float], data: list[np.ndarray],
                             ax: "plt.Axes | None" = None) -> None:
@@ -716,25 +758,85 @@ class FeaturePlcPlot:
             ax.boxplot(data, **box_kwargs)
 
     def _draw_run_boxes(self, feature: str, channel: str, levels: np.ndarray, ax: plt.Axes,
-                        group: "int | None" = None, small: bool = False) -> bool:
-        """A run feature on `ax`: box/violin from per-run values where a level has > 3 runs, plus an n=
-        count above every level (shown even where the box is suppressed). `group` restricts it to one
-        group of the compare view; `small` writes the counts small and upright (narrow panels). Returns
-        whether any box was drawn."""
+                        group: "int | None" = None, small: bool = False, counts_as_text: bool = True) -> bool:
+        """A run feature on `ax`: box/violin from per-run values where a level has > 3 runs, plus (with
+        `counts_as_text`) an n= count above every level (shown even where the box is suppressed; the single
+        view has the count strip instead). `group` restricts it to one group of the compare view; `small`
+        writes the counts small and upright (narrow panels). Returns whether any box was drawn."""
         per_level, counts = self._run_level_values(feature, channel, group)
         positions = [float(lv) for lv in levels if counts.get(float(lv), 0) >= MIN_RUNS_FOR_BOX]
         if positions:
             self._draw_box_or_violin(positions, [np.array(per_level[p]) for p in positions], ax)
-        trans = ax.get_xaxis_transform()  # x in data coords, y in axes fraction
-        for lv in levels:
-            ax.text(float(lv), 0.99, f"n={counts.get(float(lv), 0)}", transform=trans, ha="center", va="top",
-                    fontsize=7 if small else 9, rotation=90 if small else 0, color="0.35")
+        if counts_as_text:
+            _write_level_counts(ax, levels, counts, small)
         return bool(positions)
 
     def _draw_run_single(self, feature: str, channel: str, levels: np.ndarray) -> None:
         """Single run feature on the main axes (see `_draw_run_boxes`), with its y-label and Spearman r."""
-        self._draw_run_boxes(feature, channel, levels, self.ax)
+        self._draw_run_boxes(feature, channel, levels, self.ax, counts_as_text=False)
         self._set_single_ylabel(feature, self._feature_spearman(feature, channel))
+
+    def _level_counts(self, feature: str, levels: np.ndarray, group: "int | None" = None
+                      ) -> tuple[dict[float, int], str, bool]:
+        """How many segments (or gaps) `feature`'s numbers at each level rest on — exactly the ones drawn.
+
+        A run feature: the segments / gaps `_run_level_values` keeps (≤ `MAX_RUN_LENGTH_MM`, on one level, a
+        value for this feature). A per-profile feature: the segments the shown profiles with a value come from
+        (a segment spanning two levels counts at both). `group` = one group of the compare view. Returns
+        (level -> count, what is counted, whether a box needs `MIN_RUNS_FOR_BOX` of them)."""
+        if feature in RUN_FEATURES:
+            _, counts = self._run_level_values(feature, self._channel, group)
+            return counts, ("gaps" if feature in DEFECT_FEATURES else "segments"), True
+        xr, yv = self._level[self._channel], self._phys[feature]
+        sel = np.isfinite(yv) & (self._seg_id >= 0)
+        if group is not None:
+            sel &= self._group_kept[self._compare] == group
+        counts = {float(lv): int(np.unique(self._seg_id[sel & (xr == lv)]).size) for lv in levels}
+        return counts, "segments", False
+
+    def _draw_count_strip(self, counted: list, levels: np.ndarray) -> None:
+        """The count strip under the stepwise plot: per level, how many segments (or gaps) the drawn numbers
+        rest on (`_level_counts`) — one bar per entry of `counted` ((feature, colour, group)), side by side in
+        their colours. A run feature's bar is light where it has fewer than `MIN_RUNS_FOR_BOX` (no box / no
+        line point there). With one entry each bar carries its number."""
+        ax = self._count_ax
+        if not counted or levels.size == 0:
+            return
+        gap = float(np.min(np.diff(levels))) if levels.size > 1 else 1.0
+        width = _COUNT_BAR_SPAN * gap / len(counted)
+        nouns, kinds, light, top = set(), set(), False, 1
+        for k, (feature, colour, group) in enumerate(counted):
+            counts, noun, gated = self._level_counts(feature, levels, group)
+            nouns.add(noun)
+            kinds.add(gated)
+            offset = (k - (len(counted) - 1) / 2) * width
+            for lv in levels:
+                n = counts.get(float(lv), 0)
+                dim = gated and n < MIN_RUNS_FOR_BOX
+                light |= dim and n > 0
+                top = max(top, n)
+                if n:
+                    ax.bar(float(lv) + offset, n - _COUNT_AXIS_FLOOR, width=width, bottom=_COUNT_AXIS_FLOOR,
+                           color=colour, alpha=0.35 if dim else 0.9)  # from the axis floor up to n
+                if len(counted) == 1:
+                    ax.text(float(lv), max(n, _COUNT_AXIS_FLOOR), str(n), ha="center", va="bottom", fontsize=8,
+                            color="0.25")
+        # log count axis: a level resting on 1 segment stays visible next to one resting on 80
+        ax.set_yscale("log")
+        ax.set_ylim(_COUNT_AXIS_FLOOR, top * (4.0 if len(counted) == 1 else 1.5))  # room for the numbers
+        ax.set_yticks([t for t in (1, 10, 100, 1000) if t <= top * 1.5])
+        ax.yaxis.set_major_formatter(ScalarFormatter())
+        ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_ylabel(" / ".join(sorted(nouns)), fontsize=10)
+        ax.tick_params(labelsize=8)
+        ax.grid(True, axis="y", alpha=0.3)
+        notes = []
+        if True in kinds:
+            notes.append(f"per segment / gap: those ≤ {MAX_RUN_LENGTH_MM:g} mm on one level"
+                         + (f"; light = fewer than {MIN_RUNS_FOR_BOX} (no box)" if light else ""))
+        if False in kinds:
+            notes.append("per profile: the segments the profiles come from")
+        ax.set_title("counted " + "  |  ".join(notes), fontsize=8, loc="left", color="0.35", pad=3)
 
     def _regular_level_central(self, feature: str, xr: np.ndarray, levels: np.ndarray,
                                within: "np.ndarray | None" = None):
@@ -844,6 +946,24 @@ class FeaturePlcPlot:
             self.ax.set_ylabel(f"value [{scale[0]}]", fontsize=12)
             self.ax.relim(); self.ax.autoscale(axis="y")
         self.ax.legend(loc="best", fontsize=9)
+
+
+def _segment_ids(seg: np.ndarray, capture: np.ndarray) -> np.ndarray:
+    """Number of the segment every profile belongs to (0, 1, … in list order; -1 = not in a segment). Segments
+    are the runs of `seg` within one capture (`_contiguous_runs`), as everywhere else."""
+    ids = np.full(seg.shape[0], -1, dtype=int)
+    for number, idx in enumerate(_contiguous_runs(seg, capture)):
+        ids[idx] = number
+    return ids
+
+
+def _write_level_counts(ax: plt.Axes, levels: np.ndarray, counts: dict, small: bool = False) -> None:
+    """Write `n=<count>` at the top of `ax` above every level (0 where a level has none); `small` = small and
+    upright, for the narrow panels."""
+    trans = ax.get_xaxis_transform()  # x in data coords, y in axes fraction
+    for lv in levels:
+        ax.text(float(lv), 0.99, f"n={counts.get(float(lv), 0)}", transform=trans, ha="center", va="top",
+                fontsize=7 if small else 9, rotation=90 if small else 0, color="0.35")
 
 
 def plot_feature_plc_trends(profiles: list[profileData], kind: str,
