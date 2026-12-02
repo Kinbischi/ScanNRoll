@@ -52,6 +52,13 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [ ] **Heat-map selector label widths are estimated per character** (`_SELECTOR_CHAR_PX` = 11 px), which
       is slightly too narrow for labels with wide letters (`mixSpeed` touches its neighbour). The run
       labels use 13 px; the feature rows were left as they are.
+- [ ] **The heat-map window lags / sticks when dragged between monitors with different scaling** (here:
+      laptop 125 %, external 4K 150 %; Intel + NVIDIA graphics). Measured off-screen, one resize of the window
+      costs ≈ 50–80 ms (the corner-annotation feature title refits its font: ≈ 15–40 ms of that; the
+      `ConfigureEvent` handler adds almost nothing), so the code is not the main cause — most likely Windows
+      rescaling the window at the border, possibly also copying frames between the two graphics chips. Left as
+      it is (2026-12). If it becomes a nuisance: open the window directly on a chosen screen (VTK
+      `SetPosition` from the monitor rectangles, so no dragging is needed).
 
 - [ ] **A values-only run still costs ~90 MB of RAM** (seven runs: 0.6 GB, 8.5 s), because every profile
       is a Python object with ~60 attributes. Fine for the seven runs; if all 16 registered runs are ever

@@ -5,7 +5,8 @@ Synthetic profiles only — no data folder, sensor or display needed.
 import numpy as np
 
 from profile3Dplotting import (
-    PATH_STRAIGHT_LENGTH, _path_and_rotations, _rank01, _shared_clim, _split_runs, _union_bounds,
+    _MAX_VALUE_TICKS, PATH_STRAIGHT_LENGTH, _discrete_ticks, _path_and_rotations, _rank01, _shared_clim,
+    _split_runs, _union_bounds,
 )
 from profilePointsClass import profileData
 
@@ -62,6 +63,23 @@ def test_rank_over_the_drawn_profiles_equals_rank_over_their_points() -> None:
     table = np.full(40, np.nan)
     table[drawn] = _rank01(values[drawn])
     assert np.array_equal(table[index], _rank01(values[index]), equal_nan=True)
+
+
+def test_discrete_features_get_labelled_ticks() -> None:
+    # 10 s at 0.1 m/s, a 0.02 s blip at 0.15, 10 s at 0.2 m/s: the speed ticks are the two levels, not the blip
+    profiles = _run("A", 1000, 0.1) + _run("A", 2, 0.15, 10.0) + _run("A", 1000, 0.2, 10.02)
+    for i, p in enumerate(profiles):
+        p.mortarPumpFlow = 1.03 if i < 1500 else 0.0
+    values = {"mortarPumpFlow": np.array([p.mortarPumpFlow for p in profiles]),
+              "pressurePipeEnd": np.arange(len(profiles), dtype=float),          # not a discrete feature
+              "viscoPump1_VMAflow": np.arange(len(profiles)) % (_MAX_VALUE_TICKS + 1) * 10.0}  # too many values
+    ticks = _discrete_ticks(profiles, values, ("isSegment", "segmentSection", "rollerbandSpeed", "mortarPumpFlow",
+                                               "pressurePipeEnd", "viscoPump1_VMAflow"))
+    assert ticks["isSegment"] == {0.0: "no", 1.0: "yes"}
+    assert sorted(ticks["segmentSection"].values()) == ["body", "head", "rupture"]
+    assert ticks["rollerbandSpeed"] == {0.1: "0.10", 0.2: "0.20"}
+    assert ticks["mortarPumpFlow"] == {0.0: "0", 1.03: "1.03"}
+    assert "pressurePipeEnd" not in ticks and "viscoPump1_VMAflow" not in ticks  # numeric ticks stay
 
 
 def test_union_bounds_encloses_every_box() -> None:

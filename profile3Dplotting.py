@@ -6,7 +6,7 @@ import numpy as np
 import pyvista as pv
 from plcData import ALL_PLC_COLUMNS
 from profilePointsClass import profileData
-from profileProcessingAlgorithms import _is_segment, capture_ids, profile_advance_distances
+from profileProcessingAlgorithms import _is_segment, capture_ids, channel_levels, profile_advance_distances
 from vtkmodules.util.numpy_support import numpy_to_vtk
 from vtkmodules.vtkCommonDataModel import vtkCellArray
 from segmentShape import _SECTION_BODY, _SECTION_PEAK, _SECTION_RUPTURE
@@ -114,6 +114,21 @@ _CATEGORICAL_PALETTE = [
 # colours are filled in). Slot j always represents the j-th code, so its fixed button colour = palette[j]
 # for every feature.
 _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
+
+# Discrete features that keep the gradient but get LABELLED TICKS on the colour bar in place of the numeric ones
+# (linear scale mode only), so a colour reads as an exact value instead of being guessed between ticks. Three
+# kinds: fixed labels per code; the plateau levels of the run shown (stepwise belt-speed channels, which also pass
+# through ramp values between the levels); the distinct values of the run shown (on/off or constant channels),
+# when there are at most _MAX_VALUE_TICKS of them — otherwise the bar keeps its numeric ticks.
+_TICK_LABELS: dict[str, dict[float, str]] = {
+    **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isContinuousFilament",
+                                                  "segmentNeck", "isSpeedTransition")},
+    "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
+}
+_TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed"})
+_TICK_VALUE_FEATURES = frozenset({"mortarPumpFlow", "depositionPumpFlow", "printHeadMixxingSpeed",
+                                  "rollerbandHeight", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow"})
+_MAX_VALUE_TICKS = 6  # more distinct values than this -> numeric ticks (labels would crowd the bar)
 
 # Heat-map colour-scale modes, cycled live by the scale button (see plottingClass._add_scale_button).
 # "linear" (default) keeps the full min-max range; the others tame an outlier that would otherwise
@@ -273,6 +288,7 @@ class _HeatmapRun:
     ranks: dict = field(default_factory=dict)     # feature -> per-profile dense rank 0-1 among the profiles drawn
     clim: dict = field(default_factory=dict)      # feature -> {scale mode: [lo, hi] or None}, of this run alone
     filled: dict = field(default_factory=dict)    # point set -> what its _VALUE_ARRAY holds now (see `_fill_values`)
+    ticks: dict = field(default_factory=dict)     # discrete feature -> {value: label} for the colour bar (`_discrete_ticks`)
 
 
 class plottingClass:
@@ -606,6 +622,7 @@ class plottingClass:
             factor = FEATURE_DISPLAY[f][1]  # profile units -> physical (mm / mm^2)
             raw = [getattr(p, f) for p in profiles]
             run.values[f] = np.array([np.nan if v is None else float(v) * factor for v in raw], dtype=float)
+        run.ticks = _discrete_ticks(profiles, run.values, features)
         by_pointset: dict = {}
         for f in features:
             by_pointset.setdefault(self._feature_pointset[f], []).append(f)
@@ -760,6 +777,7 @@ class plottingClass:
         if clim is not None:
             mapper.scalar_range = clim
         self._ensure_scalar_bar(mapper)
+        self._set_bar_ticks(run.ticks.get(feature) if render_mode == "linear" else None, mapper.lookup_table)
         self._set_unit_label(self._scale_label(feature, render_mode))
 
     def _apply_categorical(self, feature: str, mapper) -> None:
@@ -801,6 +819,13 @@ class plottingClass:
                                     position_x=0.33, position_y=0.10, width=0.34, height=0.05)
         self._scalar_bar_lut = mapper.lookup_table
         self._bar_active = True
+
+    def _set_bar_ticks(self, ticks: "dict[float, str] | None", lut) -> None:
+        """Label the shown colour bar: `ticks` ({value: label}, a discrete feature) annotates exactly those
+        values and hides the numeric ticks; None clears the annotations and brings the numeric ticks back. The
+        lookup table is shared by every feature of the point set, so it is set on every colouring."""
+        lut.annotations = ticks
+        self.plotter.scalar_bars[""].SetDrawTickLabels(ticks is None)
 
     def _remove_scalar_bar(self) -> None:
         """Hide the shared gradient colour bar (for a categorical feature)."""
@@ -1316,6 +1341,31 @@ def _shared_clim(run_clims: list[dict]) -> dict:
             shared[feature][mode] = ([min(r[0] for r in ranges), max(r[1] for r in ranges)]
                                      if ranges else None)
     return shared
+
+
+def _discrete_ticks(profiles: list[profileData], values: dict, features: "tuple[str, ...] | list[str]"
+                    ) -> dict[str, dict[float, str]]:
+    """One run's labelled colour-bar ticks for its discrete features ({value in display units: label}), see
+    _TICK_LABELS / _TICK_LEVEL_FEATURES / _TICK_VALUE_FEATURES. `values` = the run's per-profile value tables
+    (display units). A feature with no tick to show (no level, or too many distinct values) is left out, so
+    its bar keeps the numeric ticks."""
+    ticks: dict[str, dict[float, str]] = {}
+    for f in features:
+        if f in _TICK_LABELS:
+            ticks[f] = _TICK_LABELS[f]
+            continue
+        if f in _TICK_LEVEL_FEATURES:
+            found = channel_levels(profiles, f) * FEATURE_DISPLAY[f][1]
+            label = "{:.2f}"  # belt speeds: two decimals (0.07, 0.10, ...)
+        elif f in _TICK_VALUE_FEATURES:
+            found = values[f]
+            label = "{:g}"
+        else:
+            continue
+        distinct = np.unique(found[np.isfinite(found)])
+        if 0 < distinct.size <= (_MAX_VALUE_TICKS if f in _TICK_VALUE_FEATURES else distinct.size):
+            ticks[f] = {float(v): label.format(v) for v in distinct}
+    return ticks
 
 
 def _compact_point_cloud(cloud: "pv.DataSet", arrays: tuple[str, ...]) -> "pv.PolyData":

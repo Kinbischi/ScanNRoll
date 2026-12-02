@@ -8,7 +8,21 @@ This project does not yet use formal version numbers; changes accumulate under
 
 ## [Unreleased]
 
+### Added
+- **Heat map: discrete features show which colour is which value** (`profile3Dplotting.py`,
+  `_discrete_ticks` / `_set_bar_ticks`). The colour bar labels the exact values instead of numeric ticks:
+  0/1 flags read "no" / "yes", the phase code "head" / "body" / "rupture", the belt speeds their plateau levels
+  in the run shown (e.g. 0.07 … 0.22 m/s; the ramps in between stay unlabelled), and the on/off or constant
+  channels (pumps, mixing speed, belt height) the values that occur. Linear scale mode only; nothing changes
+  for the other features or modes (screenshots of eight such views pixel-identical to before).
+
 ### Changed
+- **The 3D preprocessing (debug) cell lays the profiles out on the snake path again** (`dataAnalysis.py`,
+  `PATH_LAYOUT = "snake"`; the switch to `"linear"` stays). The heat-map and tuning cells were already snake.
+- **`flowVelocity` is no longer offered in any plot** (`plcData.DERIVED_PLC_COLUMNS`,
+  `featureProportion.PROPORTION_SUBJECTS`). The pump only ever runs off or at 1.03 L/min, so it is 0 or
+  0.0546 m/s and carries no information. It stays a `profileData` property, because
+  `conveyorExtrusionVelocityDifference` is computed from it.
 - **New rule in CLAUDE.md (§8, §15, §18): a big change is checked against existing data;
   `regressionCheck.py` is kept as the ready-made example.** The rule is the principle — record what
   real, already-processed data gives before the change, compare after every step, show and re-record

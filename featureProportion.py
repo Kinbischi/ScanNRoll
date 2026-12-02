@@ -58,7 +58,7 @@ PROPORTION_SUBJECTS: tuple[str, ...] = (
     "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentHeadOvershoot",
     "segmentVolume", "segmentLength",
     "widthOuter", "widthFlank", "heightP95", "areaShoelace",
-    DEPOSITION_SPEED, "rollerbandSpeed", "flowVelocity", "conveyorExtrusionVelocityDifference",
+    DEPOSITION_SPEED, "rollerbandSpeed", "conveyorExtrusionVelocityDifference",
     "pressurePrintHead", "printHeadTorque",
 )
 # Default axis terms = the user's hypothesis: x = segmentCriticalArea²,  y = belt speed × segmentCriticalWidth

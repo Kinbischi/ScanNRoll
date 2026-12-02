@@ -1,7 +1,7 @@
 # %% 3D preprocessing (togglable) — raw/processed clouds, floor baselines + z=0, floor/filament, segment phases (head/body/rupture), width markers; a left-edge checkbox toggles each layer
 # Setup lives in dataAnalysisSetup.py, so any cell can be clicked and run first in a fresh kernel; load() caches.
 from dataAnalysisSetup import PROFILE_STEP, POINT_STEP, VOXEL_SIZE, load, profile3Dplotting
-PATH_LAYOUT = "linear"  # print-path layout: "snake" (rows joined by U-turns) or "linear" (one straight strip); edit + re-run
+PATH_LAYOUT = "snake"  # print-path layout: "snake" (rows joined by U-turns) or "linear" (one straight strip); edit + re-run
 raw, processed = load()
 pl = profile3Dplotting.plottingClass(processed, voxel_size=VOXEL_SIZE, path=PATH_LAYOUT)
 # the filament in four parts by segment phase (segmentSection; only shape-analysed segments have one), so each phase

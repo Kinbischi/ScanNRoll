@@ -40,9 +40,9 @@ PLC_COLUMNS: tuple[str, ...] = (
 # `profileData` @property (e.g. `pipePressureDifference = pressurePipeStart - pressurePipeEnd`), so it
 # needs no cache slot. `PLC_COLUMNS` alone drives CSV parsing; `ALL_PLC_COLUMNS` is the channel set the
 # plots offer (raw + deposition + derived) — use it in FEATURE_DISPLAY, the selector grouping, and the
-# plot cells.
-DERIVED_PLC_COLUMNS: tuple[str, ...] = (
-    "pipePressureDifference", "flowVelocity", "conveyorExtrusionVelocityDifference")
+# plot cells. `flowVelocity` (total pump flow / nozzle area) stays a property — the velocity difference is
+# computed from it — but is not offered: with the pump only ever off or at 1.03 L/min it is 0 or 0.0546 m/s.
+DERIVED_PLC_COLUMNS: tuple[str, ...] = ("pipePressureDifference", "conveyorExtrusionVelocityDifference")
 
 # Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
 # time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` and `depositionPumpFlow` (stored on
