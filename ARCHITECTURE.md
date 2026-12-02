@@ -204,7 +204,17 @@ untouched — the two concepts stay separate. It must run here because it, too, 
 distances. `classify_continuous_filaments` then labels over-long `isSegment` runs (length
 > `MAX_SEGMENT_LENGTH_MM`, 600 mm) as a **continuous filament** (`isContinuousFilament`) — an uninterrupted
 print, distinct from a discrete segment and excluded from the shape analysis below; `isSegment` itself is
-left unchanged, so the length/volume measures still cover every run. Finally `measure_filament_volume` +
+left unchanged, so the length/volume measures still cover every run. `classify_continuous_zones` then marks the
+**continuous zones** (`isContinuousZone`): the stretches printed as continuous filament, an *occasional* rupture
+included, as opposed to a breaking zone where the filament ruptures every ~10 cm. A profile is in one when
+**some** 1 m window of belt travel containing it (`CONTINUOUS_ZONE_WINDOW_MM`) is ≥ 95 % filament
+(`CONTINUOUS_ZONE_MIN_FILL`, by belt length) and holds ≤ 2 filament ends (`CONTINUOUS_ZONE_MAX_BREAKS`).
+Because any window containing the profile counts — not one centred on it — the zone is not eaten away at its
+edges: the stretch right before a breaking zone stays continuous (it may reach about one segment into it).
+Windows stay inside one run. Chosen from a try-out on the eight runs (2026-12): continuous regime 77–100 %
+flagged, rupture regime 0–3 %, transition speeds partly (e.g. Exp2Good2 0.12 m/s, 5.9 breaks/m: 20 %); a
+long filament that breaks once stays one zone, where `isContinuousFilament` splits it into pieces that may fall
+under 600 mm. Finally `measure_filament_volume` +
 `measure_run_lengths` (`profileProcessingAlgorithms`) and
 `measure_segment_shape` (`segmentShape`) run — also outside `process_profiles`, because they need the
 physical inter-profile distances (`profile_advance_distances`, from `rollerbandSpeed`, populated only by
@@ -312,7 +322,7 @@ group switches the colour scale (linear / log / clip / rank) live.
 
 Two kinds of feature are grouped behind a **parent button** (`EXPANDER_GROUPS`): **`bodyThinning`** (the six
 body area/width/height thinning + steadiness members) and **`segFlags`** (the `isNotFlat` / `isSegment` /
-`isContinuousFilament` flags). Selecting a parent reveals its members as a **plain-gradient radio sub-panel**
+`isContinuousFilament` / `isContinuousZone` flags). Selecting a parent reveals its members as a **plain-gradient radio sub-panel**
 in the **upper-right** (`_add_member_selector` / `_show_member_panel`; top-anchored via `_side_panel_x` /
 `_side_panel_top_y`, clear of the centre print-path cloud, the bottom-centre colour bar, and the bottom-right
 scale selector), each rendered like a normal gradient feature (same button style, its own colour scale) — so a
@@ -639,7 +649,8 @@ reads instead of ~N tiny per-group reads (measured **~142 s → ~5 s** on the 90
   shape-analysis sort-out reason 0-6: 0 kept / 1 too short / 2 continuous / 3 degenerate / 4 tiny body /
   5 high width change / 6 didn't rupture; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
   (cleaned "part of a real filament segment", from `clean_flat_runs`), `isContinuousFilament` (an `isSegment`
-  run too long to be a discrete segment, from `classify_continuous_filaments`), `flatness` (line-fit RMS residual; unset for
+  run too long to be a discrete segment, from `classify_continuous_filaments`), `isContinuousZone` (in a stretch
+  printed as continuous filament, occasional ruptures included, from `classify_continuous_zones`), `flatness` (line-fit RMS residual; unset for
   the default floor-based flat method), `arrivalTime` (absolute Unix capture time), `sensorTime` (sensor clock
   seconds, for inter-profile dt), the 10 joined PLC channels (`mortarPumpFlow`, `pressure*`,
   `printHead*`, `rollerband*`, `viscoPump*`), and the deposition moment and state `depositionTime` /

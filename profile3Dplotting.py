@@ -63,12 +63,14 @@ FEATURE_DISPLAY = {
     "segmentShapeStatus":       ("segmentShapeStatus", 1.0, ""),  # per-segment sort-out reason (0-6); debug view
     # Per-profile 0/1 segmentation flags (share one 0-1 colour group; 1 = filament/segment = high colour):
     # isNotFlat = raw "has filament points", isSegment = in a cleaned segment, isContinuousFilament = a
-    # segment run too long to be discrete. Coloured over ALL points so bridged floor-only gaps are visible.
+    # segment run too long to be discrete, isContinuousZone = a stretch printed as continuous filament (an
+    # occasional rupture included). Coloured over ALL points so bridged floor-only gaps are visible.
     # In the heat-map selector they sit behind the `segFlags` parent (EXPANDER_GROUPS); in the 2D plots they
     # are ordinary Segment features.
     "isNotFlat":            ("segFlag", 1.0, ""),
     "isSegment":            ("segFlag", 1.0, ""),
     "isContinuousFilament": ("segFlag", 1.0, ""),
+    "isContinuousZone":     ("segFlag", 1.0, ""),
     # PLC machine-log channels (joined by timestamp) + derived ones (e.g. pipePressureDifference):
     # each its own colour group, since their magnitudes differ widely. Shown in the PLC's native
     # engineering units (factor 1.0; the unit label is left blank as the units aren't recorded in the CSV).
@@ -122,7 +124,7 @@ _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 # when there are at most _MAX_VALUE_TICKS of them — otherwise the bar keeps its numeric ticks.
 _TICK_LABELS: dict[str, dict[float, str]] = {
     **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isContinuousFilament",
-                                                  "segmentNeck", "isSpeedTransition")},
+                                                  "isContinuousZone", "segmentNeck", "isSpeedTransition")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
 }
 _TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed"})
@@ -148,7 +150,7 @@ _VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now 
 # filament points) so they are coloured over ALL points; every other feature colours the filament points.
 # `segmentSection` (the startup/body/rupture phase code) and `segmentNeck` (the neck marker) are coloured over
 # ALL points too, so each segment's phase / neck bands show full-width in the print context (off-segment = NaN).
-_ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousFilament", "defectLength",
+_ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousFilament", "isContinuousZone", "defectLength",
                                  "segmentSection", "segmentNeck", "segmentShapeStatus",
                                  "isSpeedTransition"})  # 0/1 flag: also marks the gaps between segments
 
@@ -168,7 +170,7 @@ def _feature_pointset(feature: str) -> "str | None":
 EXPANDER_GROUPS: dict[str, tuple[str, ...]] = {
     "bodyThinning": ("segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                      "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness"),
-    "segFlags": ("isNotFlat", "isSegment", "isContinuousFilament"),
+    "segFlags": ("isNotFlat", "isSegment", "isContinuousFilament", "isContinuousZone"),
 }
 _MEMBER_TO_PARENT = {m: p for p, members in EXPANDER_GROUPS.items() for m in members}
 _MAX_MEMBERS = max(len(v) for v in EXPANDER_GROUPS.values())
@@ -178,6 +180,7 @@ _MEMBER_LABEL = {
     "segmentBodyHeightThinning": "heightThinning", "segmentBodyAreaSteadiness": "areaSteadiness",
     "segmentBodyWidthSteadiness": "widthSteadiness", "segmentBodyHeightSteadiness": "heightSteadiness",
     "isNotFlat": "notFlat", "isSegment": "isSeg", "isContinuousFilament": "contFil",
+    "isContinuousZone": "contZone",
 }
 
 
@@ -220,7 +223,7 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",       # body thinning \
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentRuptures",  # rupture phase
-                 "isNotFlat", "isSegment", "isContinuousFilament",                    # seg flags -> segFlags parent
+                 "isNotFlat", "isSegment", "isContinuousFilament", "isContinuousZone",  # seg flags -> segFlags parent
                  "segmentShapeStatus", "segmentSection", "segmentNeck")),             # debug: sortout / phase / neck marker
     ("PLC", ALL_PLC_COLUMNS),
 )

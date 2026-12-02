@@ -36,6 +36,9 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   segment) and per-profile slab (`sliceVolume`); segment length (`segmentLength`) and the length of
   each pure-floor gap between segments (`defectLength`). Computed after the PLC join (they need the
   physical inter-profile spacing from `rollerbandSpeed`).
+- **Continuous zone vs breaking zone** = whether a stretch was printed as continuous filament (an occasional
+  rupture included; `isContinuousZone`) or ruptures every ~10 cm — decided per profile from a 1 m window of belt
+  travel (`classify_continuous_zones`). Not the same as `isContinuousFilament` (one segment > 600 mm).
 - **Segment shape** = how a segment's cross-section evolves along its length (`measure_segment_shape`):
   a startup bulge, a slight **body taper**, and usually an **abrupt end rupture**. Summarised per segment
   by `segmentBodyThinning`/`segmentBodyThinningStability` (thinning), `segmentCriticalArea` +

@@ -9,6 +9,18 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **New per-profile flag `isContinuousZone`: continuous filament (occasional ruptures included) vs breaking
+  zones** (`profileProcessingAlgorithms.classify_continuous_zones`, run in `profileProcessing.main` after
+  `classify_continuous_filaments`; stored in the cache — all ten processed runs reprocessed). A profile is in a
+  continuous zone when some 1 m window of belt travel containing it is ≥ 95 % filament and holds ≤ 2 breaks
+  (`CONTINUOUS_ZONE_WINDOW_MM`, `_MIN_FILL`, `_MAX_BREAKS`). "Some window containing it" keeps the stretch right
+  before a breaking zone continuous. Chosen from a try-out of eight candidate rules on the eight runs (segment
+  > 600 mm, fill windows of 1 / 2 m at 90 / 95 %, break counts, joining across short gaps): continuous regime
+  77–100 % flagged (today's > 600 mm rule: 71–100 %), rupture regime 0–3 %, transition speeds partly (Exp2Good2
+  0.12 m/s: 20 %, Exp3Good1 0.11: 14 %, May 0.06: 60 %). Joining across short gaps was rejected (the gaps in
+  breaking zones are short too), 2 m windows too (the speed plateaus are short). `isContinuousFilament` is
+  unchanged (it still decides which segments the shape analysis skips). Heat map: `contZone` button in the
+  `segFlags` sub-panel. How to show it per speed (plot shading, a rate) is still open.
 - **Stepwise feature-vs-PLC plot: a count strip under the plot shows how many segments each speed level
   rests on** (`featurePlcTrends.py`, `_level_counts` / `_draw_count_strip`). Same speed axis (zoom-linked),
   log count scale so a level resting on one segment stays visible next to one resting on 80. It counts exactly

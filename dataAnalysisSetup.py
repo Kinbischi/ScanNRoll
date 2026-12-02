@@ -67,7 +67,7 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
                     "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",
                     "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # segmentRuptures -> read off segmentShapeStatus
                     "segmentNeck",  # necking: per-profile marker (where); per-speed necks/m rate is in featureRates
-                    "isNotFlat", "isSegment", "isContinuousFilament",
+                    "isNotFlat", "isSegment", "isContinuousFilament", "isContinuousZone",
                     "segmentShapeStatus", "segmentSection")
 
 _cache: dict = {}  # in-process cache of ONE loaded run (so repeated cell runs don't reload); keyed by "key"

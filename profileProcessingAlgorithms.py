@@ -207,6 +207,14 @@ MIN_SEGMENT_LENGTH_MM = 10.0   # filament segments shorter than this (after brid
 # from the per-segment shape analysis. Chosen from the data: the two longest runs (822 mm, 4242 mm) sit well
 # above the next (454 mm), so 600 mm cleanly splits them off. The old features (length/volume) keep all runs.
 MAX_SEGMENT_LENGTH_MM = 600.0
+# Continuous ZONE (classify_continuous_zones): where the print is continuous filament with at most an occasional
+# rupture — as opposed to a breaking zone, where the filament ruptures every ~10 cm. A profile is in one when
+# SOME belt window of CONTINUOUS_ZONE_WINDOW_MM containing it is at least CONTINUOUS_ZONE_MIN_FILL filament and
+# holds at most CONTINUOUS_ZONE_MAX_BREAKS filament ends. Chosen on the 8 runs (2026-12): continuous regime
+# flagged 77-100 %, rupture regime 0-3 %; the stretch right before a breaking zone stays continuous.
+CONTINUOUS_ZONE_WINDOW_MM = 1000.0  # belt length of the window (mm)
+CONTINUOUS_ZONE_MIN_FILL = 0.95     # share of that belt length that must be filament (isSegment)
+CONTINUOUS_ZONE_MAX_BREAKS = 2      # filament ends (ruptures / breaks) allowed in the window
 
 # Speed levels (plateau_levels): the belt speed is set in steps, and results are compared per step.
 IDLE_SPEED = 0.0          # rollerbandSpeed (m/s) meaning "machine stopped" — excluded from per-speed statistics
@@ -523,6 +531,53 @@ def classify_continuous_filaments(profiles: list[profileData],
         if float(np.sum(dist[run])) * PROFILE_UNITS_TO_MM > max_segment_mm:
             for i in run:
                 profiles[i].isContinuousFilament = True
+
+
+def classify_continuous_zones(profiles: list[profileData], window_mm: float = CONTINUOUS_ZONE_WINDOW_MM,
+                              min_fill: float = CONTINUOUS_ZONE_MIN_FILL,
+                              max_breaks: int = CONTINUOUS_ZONE_MAX_BREAKS) -> None:
+    """Write the per-profile `isContinuousZone` flag: True where the print is continuous filament, an
+    occasional rupture included; False in a breaking zone, a long gap, or where no full window fits.
+
+    A profile is in a continuous zone when SOME window of `window_mm` of belt travel that contains it is at
+    least `min_fill` filament (`isSegment`, by belt length) and holds at most `max_breaks` filament ends.
+    Because any window containing the profile counts (not one centred on it), the zone is not eaten away
+    towards its edges: the stretch right before a breaking zone stays continuous. Windows stay inside one
+    run (`capture_ids`) and must have their full length. Unlike `isContinuousFilament` (one segment longer
+    than `MAX_SEGMENT_LENGTH_MM`), a filament that breaks now and then stays one zone. Run after
+    `clean_flat_runs`; needs the PLC-joined physical spacing (`profile_advance_distances`).
+    """
+    flags = np.zeros(len(profiles), dtype=bool)
+    if profiles:
+        dist = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM  # mm of belt per profile
+        seg = _segment_mask(profiles)
+        ids = capture_ids(profiles)
+        for capture in np.unique(ids):
+            index = np.flatnonzero(ids == capture)
+            flags[index] = _continuous_zone(dist[index], seg[index], window_mm, min_fill, max_breaks)
+    for p, flag in zip(profiles, flags):
+        p.isContinuousZone = bool(flag)
+
+
+def _continuous_zone(dist: np.ndarray, seg: np.ndarray, window_mm: float, min_fill: float,
+                     max_breaks: int) -> np.ndarray:
+    """`classify_continuous_zones` for one run: `dist` = belt travel per profile (mm), `seg` = filament flag.
+    Every window starts at a profile and spans the profiles j .. e-1 whose travel adds up to `window_mm`."""
+    n = dist.size
+    start = np.concatenate([[0.0], np.cumsum(dist)])           # belt position where profile i begins (i = 0..n)
+    filled = np.concatenate([[0.0], np.cumsum(dist * seg)])    # filament length up to there
+    ends = np.zeros(n)
+    ends[:-1] = seg[:-1] & ~seg[1:]                            # a filament ends after profile i (a break)
+    breaks = np.concatenate([[0.0], np.cumsum(ends)])
+    end = np.searchsorted(start, start[:n] + window_mm, side="left")  # first boundary at or past the window end
+    j = np.flatnonzero(end <= n)                                       # only windows of full length
+    e = end[j]
+    fill = (filled[e] - filled[j]) / np.maximum(start[e] - start[j], 1e-12)
+    ok = (fill >= min_fill) & (breaks[e] - breaks[j] <= max_breaks)
+    covered = np.zeros(n + 1)                                  # union of the passing windows [j, e)
+    np.add.at(covered, j[ok], 1)
+    np.add.at(covered, e[ok], -1)
+    return np.cumsum(covered)[:n] > 0
 
 def translate_floor_to_zero(profiles: list[profileData]):
     for p in profiles:

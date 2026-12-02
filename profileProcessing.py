@@ -18,6 +18,7 @@ from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     categorize_floor_points,
     classify_continuous_filaments,
+    classify_continuous_zones,
     clean_flat_runs,
     flag_flat_profiles,
     grow_profile_points,
@@ -117,6 +118,8 @@ def main(key: str | None = None) -> None:
     clean_flat_runs(profiles)
     # Label over-long segment runs as continuous filament (not discrete segments); shape analysis skips them.
     classify_continuous_filaments(profiles)  # -> isContinuousFilament
+    # Label the stretches printed as continuous filament, an occasional rupture included (vs breaking zones).
+    classify_continuous_zones(profiles)      # -> isContinuousZone
 
     # Filament-segment volume runs here (not in process_profiles) because it needs the physical
     # inter-profile distances, which depend on rollerbandSpeed — only populated by the PLC join above.
