@@ -17,7 +17,7 @@ from profileLoading import count_profiles, load_profiles, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     categorize_floor_points,
-    classify_continuous_filaments,
+    classify_long_segments,
     classify_continuous_zones,
     clean_flat_runs,
     flag_flat_profiles,
@@ -117,7 +117,7 @@ def main(key: str | None = None) -> None:
     # (rollerbandSpeed, from the join), so it runs here — before the run-based measures below.
     clean_flat_runs(profiles)
     # Label over-long segment runs as continuous filament (not discrete segments); shape analysis skips them.
-    classify_continuous_filaments(profiles)  # -> isContinuousFilament
+    classify_long_segments(profiles)  # -> isLongSegment
     # Label the stretches printed as continuous filament, an occasional rupture included (vs breaking zones).
     classify_continuous_zones(profiles)      # -> isContinuousZone
 

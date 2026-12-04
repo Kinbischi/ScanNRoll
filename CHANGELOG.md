@@ -11,15 +11,15 @@ This project does not yet use formal version numbers; changes accumulate under
 ### Added
 - **New per-profile flag `isContinuousZone`: continuous filament (occasional ruptures included) vs breaking
   zones** (`profileProcessingAlgorithms.classify_continuous_zones`, run in `profileProcessing.main` after
-  `classify_continuous_filaments`; stored in the cache — all ten processed runs reprocessed). A profile is in a
+  `classify_long_segments`; stored in the cache — all ten processed runs reprocessed). A profile is in a
   continuous zone when some 1 m window of belt travel containing it is ≥ 95 % filament and holds ≤ 2 breaks
   (`CONTINUOUS_ZONE_WINDOW_MM`, `_MIN_FILL`, `_MAX_BREAKS`). "Some window containing it" keeps the stretch right
   before a breaking zone continuous. Chosen from a try-out of eight candidate rules on the eight runs (segment
   > 600 mm, fill windows of 1 / 2 m at 90 / 95 %, break counts, joining across short gaps): continuous regime
   77–100 % flagged (today's > 600 mm rule: 71–100 %), rupture regime 0–3 %, transition speeds partly (Exp2Good2
   0.12 m/s: 20 %, Exp3Good1 0.11: 14 %, May 0.06: 60 %). Joining across short gaps was rejected (the gaps in
-  breaking zones are short too), 2 m windows too (the speed plateaus are short). `isContinuousFilament` is
-  unchanged (it still decides which segments the shape analysis skips). Heat map: `contZone` button in the
+  breaking zones are short too), 2 m windows too (the speed plateaus are short). `isContinuousFilament` (now
+  `isLongSegment`) is unchanged (it still decides which segments the shape analysis skips). Heat map: `contZone` button in the
   `segFlags` sub-panel. How to show it per speed (plot shading, a rate) is still open.
 - **Stepwise feature-vs-PLC plot: a count strip under the plot shows how many segments each speed level
   rests on** (`featurePlcTrends.py`, `_level_counts` / `_draw_count_strip`). Same speed axis (zoom-linked),
@@ -38,6 +38,21 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **`isContinuousZone` stops at the first break of a breaking zone** (`_trim_zone_edges`, "dense ahead"
+  edge correction; `CONTINUOUS_ZONE_DENSE_MM` = 500, `CONTINUOUS_ZONE_DENSE_BREAKS` = 2). The window's 5 % gap
+  allowance had let every zone that runs into a breaking zone take in that zone's first break and the piece
+  after it (85–144 mm). A zone is now cut back to its last break when ≥ 2 more breaks follow within 0.5 m,
+  mirrored at zone starts; breaks inside a zone are never cut. Effect (share of the printed length flagged):
+  rupture levels 2–3 % → 0 %, Exp2Good2 0.12 m/s 20 → 12 %, Exp3Good1 0.11 14 → 8 %, Exp2Good2 0.10 77 → 72 %,
+  Exp3Good2 0.10 100 → 95 %, Exp3Good3Inverse 0.10 95 → 86 %; May Exp1 unchanged. Chosen over a fixed 0.2 m
+  edge trim (also shortens May's zones, whose edges are not breaking-zone entries) and over cutting between
+  close breaks (punches holes into continuous zones). All ten runs reprocessed (2026-12-02); checked against a
+  snapshot of every stored value taken before: the zone flag changed in exactly the predicted profiles (0–445
+  per run), every other field and the point arrays are identical.
+- **`isContinuousFilament` is renamed `isLongSegment`** (setter `classify_long_segments`; heat-map button
+  `longSeg`; `segmentShapeStatus` code 2 reads "long" instead of "continuous"). The flag means "one segment
+  > 600 mm" and read too much like the new `isContinuousZone`. Stored in the cache under the new name (all ten
+  runs reprocessed, values identical to the old field); an old cache still loads, the flag is then unset.
 - **The 3D preprocessing (debug) cell lays the profiles out on the snake path again** (`dataAnalysis.py`,
   `PATH_LAYOUT = "snake"`; the switch to `"linear"` stays). The heat-map and tuning cells were already snake.
 - **`flowVelocity` is no longer offered in any plot** (`plcData.DERIVED_PLC_COLUMNS`,

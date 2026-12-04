@@ -69,7 +69,7 @@ THE FEATURES (broadcast onto every profile of the segment, like segmentVolume; p
 
 WEIRD-SEGMENT SORT-OUT (`segmentShapeStatus`, a per-segment 0-6 DEBUG code; the shape features above are set
 only for status 0 = KEPT, so weird segments drop out of the thinning plots but you can SEE why each is out):
-  0 kept | 1 too short (< 50 mm) | 2 continuous filament (> 600 mm) | 3 degenerate (no body) |
+  0 kept | 1 too short (< 50 mm) | 2 long segment (> 600 mm, `isLongSegment`) | 3 degenerate (no body) |
   4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
   5 high width change (outer width swings > `WIDTH_CHANGE_MAX_FRAC` of the body width across the body:
     turbulent/spreading, so the area taper misleads) | 6 didn't rupture (ended thick / truncated).
@@ -85,7 +85,7 @@ WHY THESE CHOICES (validated on 120 real Exp1 segments):
     at the same rupture profile as `segmentCriticalArea`) is kept for the per-segment proportionality checks.
   - Only *discrete* segments are analysed: length in [`SEGMENT_SHAPE_MIN_LENGTH_MM` (50 mm),
     `MAX_SEGMENT_LENGTH_MM` (600 mm)]. Below 50 mm the taper is noisy (a mm cut, not a profile-count cut, so it
-    holds across belt speeds); above 600 mm the run is a continuous filament (`isContinuousFilament`), a
+    holds across belt speeds); above 600 mm the run is a long segment (`isLongSegment`), a
     different object with no single startup/rupture, handled separately.
   - The body ends `SEGMENT_BODY_RUPTURE_MARGIN_MM` before the cliff so the pre-rupture roll-off does not bias
     the taper (previously body_end could touch the cliff top, or run to the last profile on a non-rupturing run).
@@ -487,7 +487,7 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
                                          elsewhere in an analysed run (discrete or continuous); None off-segment.
                                          The per-rollerband-speed neck RATE (necks/m) is pooled from it in `featureRates`
     - `segmentShapeStatus` (0-6)         per-segment sort-out reason (heat-map debug): 0 kept, 1 too short,
-                                         2 continuous filament, 3 degenerate, 4 tiny body, 5 high width
+                                         2 long segment, 3 degenerate, 4 tiny body, 5 high width
                                          change, 6 didn't rupture
 
     The first neck ends the body plateau (so the thinning taper is fit over the clean pre-neck stretch, not

@@ -46,6 +46,18 @@ def test_the_stretch_right_before_a_breaking_zone_stays_continuous() -> None:
     assert not zone[2300:].any()      # well inside the breaking zone: not continuous
 
 
+def test_the_zone_ends_at_the_first_break_of_a_breaking_zone() -> None:
+    # the 1 m window's 5 % gap allowance alone lets the zone take in the first 30 mm gap and the next piece
+    zone = _zone(_run([(True, 2000)] + _breaking(2200)))
+    assert zone[1999] and not zone[2000:].any()
+
+
+def test_an_occasional_rupture_near_a_breaking_zone_is_not_cut() -> None:
+    # a rupture 0.6 m before the breaking zone: more than 0.5 m back, so the piece after it stays continuous
+    zone = _zone(_run([(True, 1400), (False, 20), (True, 580)] + _breaking(2200)))
+    assert zone[:2000].all() and not zone[2000:].any()
+
+
 def test_no_window_reaches_across_a_run_change() -> None:
     # two runs of 0.8 m of filament each: together 1.6 m, but neither run alone holds a full 1 m window
     profiles = _run([(True, 800)], "A") + _run([(True, 800)], "B", start_s=3600.0)

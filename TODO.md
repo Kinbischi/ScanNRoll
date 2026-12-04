@@ -54,14 +54,7 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       labels use 13 px; the feature rows were left as they are.
 - [ ] **Show the continuous zone per speed** (`isContinuousZone`, 2026-12). Decided to wait: options are a
       shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a rate
-      metric "continuous share of the printed length" in `featureRates`. Known behaviour to keep in mind: at a
-      sharp border the zone reaches about one segment (~0.1 m) into the breaking zone (the 5 % gap allowance
-      of the window).
-- [ ] **Rename `isContinuousFilament` → `isLongSegment`** (decided 2026-12). The flag means "one segment
-      > 600 mm", which reads too much like the new `isContinuousZone`. Do it only together with a task that
-      reprocesses the runs anyway (the field is stored in the cache, CLAUDE.md §14): rename the field, its
-      setter `classify_continuous_filaments`, the heat-map button / labels and the docs in one commit
-      (6 .py files, ~15 places), and the `segmentShapeStatus` label "continuous" → "long".
+      metric "continuous share of the printed length" in `featureRates`.
 - [ ] **The heat-map window lags / sticks when dragged between monitors with different scaling** (here:
       laptop 125 %, external 4K 150 %; Intel + NVIDIA graphics). Measured off-screen, one resize of the window
       costs ≈ 50–80 ms (the corner-annotation feature title refits its font: ≈ 15–40 ms of that; the

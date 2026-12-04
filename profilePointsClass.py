@@ -35,7 +35,7 @@ class profileData:
     heightSmooth: Optional[float] = None   # robust filament height (max of median-smoothed z above z=0)
     isFlat: Optional[bool] = None          # raw per-profile flag: True = no filament points (== floorMask.all())
     isSegment: Optional[bool] = None       # cleaned run flag: True = part of a real filament segment (see clean_flat_runs)
-    isContinuousFilament: Optional[bool] = None  # True = an isSegment run too long to be a discrete segment (see classify_continuous_filaments); excluded from segment-shape analysis
+    isLongSegment: Optional[bool] = None  # True = an isSegment run too long to be a discrete segment (see classify_long_segments); excluded from segment-shape analysis
     isContinuousZone: Optional[bool] = None  # True = in a stretch printed as continuous filament, occasional ruptures included (see classify_continuous_zones)
     flatness: Optional[float] = None
     areaSimpson: Optional[float] = None    # filament cross-section, Simpson integration (profile-unit^2)
