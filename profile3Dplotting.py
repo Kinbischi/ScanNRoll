@@ -42,6 +42,10 @@ FEATURE_DISPLAY = {
     # shows in a floor-category heat-map (`plot_feature_heatmap(..., category="floor")`).
     "segmentLength":    ("segmentLength", 0.01, "mm"),
     "defectLength":     ("defectLength",  0.01, "mm"),
+    # Break features of the stepwise plot only (featurePlcTrends computes them per ~1 m belt piece; no profile
+    # field, no heat map): breaks per metre of belt and per second of printing.
+    "breakDensity":     ("breakDensity",   1.0, "breaks/m"),
+    "breakFrequency":   ("breakFrequency", 1.0, "breaks/s"),
     # Per-segment shape features (measure_segment_shape), broadcast over the segment. Already in physical
     # units (factor 1.0), each its own colour group. NaN off a rupture / on a too-short segment.
     # Body thinning family: the taper measured on area / width (widthOuter) / height (heightP95) — a rate
@@ -219,6 +223,7 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # them under Segment), but the 3D heat-map selector collapses each EXPANDER_GROUP to a single parent
     # button (bodyThinning / segFlags) via `_selector_tokens`. Member ORDER here places the parent button.
     ("Segment", ("segmentVolume", "segmentLength", "defectLength",                    # run aggregates (top row)
+                 "breakDensity", "breakFrequency",                                     # per belt piece (stepwise only)
                  "segmentHeadOvershoot",                                               # startup phase
                  "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",       # body thinning \
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent

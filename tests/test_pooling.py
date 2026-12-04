@@ -76,16 +76,25 @@ def test_a_speed_plateau_does_not_continue_into_the_next_run() -> None:
 
 
 def test_pooled_rates_count_what_the_single_runs_count() -> None:
-    # both runs hold 0.1 m/s for 20 s; A ends in a gap and B starts with one — two breaks, not one long one
+    # both runs hold 0.1 m/s for 20 s with one break each; A ends in an empty gap and B starts with one — no
+    # print, so neither a break nor belt length (`filament_span`), and the two never join into one gap
     a = _run("A", 0.0, [(0.1, 20.0)], [True] * 800 + [False] * 200 + [True] * 800 + [False] * 200)
     b = _run("B", 3600.0, [(0.1, 20.0)], [False] * 200 + [True] * 900 + [False] * 100 + [True] * 800)
     contexts = {name: _RateContext(run, "rollerbandSpeed") for name, run in (("a", a), ("b", b), ("ab", a + b))}
     _, _, break_rate = RATE_METRICS["breakRate"]
     counts = {name: break_rate(ctx)[0.1][1] for name, ctx in contexts.items()}
-    assert (counts["a"], counts["b"], counts["ab"]) == (2, 2, 4)
+    assert (counts["a"], counts["b"], counts["ab"]) == (1, 1, 2)
     lengths = {name: ctx.length_m()[0.1] for name, ctx in contexts.items()}
     assert abs(lengths["ab"] - (lengths["a"] + lengths["b"])) < 1e-9
-    assert abs(lengths["ab"] - 4.0) < 0.01                         # 2 x 20 s at 0.1 m/s
+    assert abs(lengths["ab"] - 3.6) < 0.01                         # 2 x 18 s of print at 0.1 m/s
+
+
+def test_the_empty_belt_before_and_after_the_print_is_no_print() -> None:
+    from profileProcessingAlgorithms import filament_span
+    seg = np.array([False, True, False, True, False, False, True, True, False, True])
+    printing = np.array([True] * 8 + [False, False])     # the last filament (index 9) is a blob after pump-off
+    capture = np.array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
+    assert np.flatnonzero(filament_span(seg, printing, capture)).tolist() == [1, 2, 3, 6, 7]
 
 
 def test_run_tags_are_not_stored_and_scalars_only_skips_the_points(tmp_path) -> None:

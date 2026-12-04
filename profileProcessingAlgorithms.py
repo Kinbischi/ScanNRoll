@@ -278,6 +278,22 @@ def printing_mask(profiles: list[profileData], idle_speed: float = IDLE_SPEED) -
     return moving & ~pump_off
 
 
+def filament_span(seg: np.ndarray, printing: np.ndarray, capture: np.ndarray) -> np.ndarray:
+    """Per-profile bool: True from the first to the last filament profile laid down while printing, per run.
+
+    The belt before the first and after the last filament is no print — e.g. the print stopping (material run
+    out) while the pump is still logged on — so it is neither a break nor belt length to count breaks over.
+    A filament blob after pump-off (`printing` False) does not extend the span. `seg` = filament flag
+    (`_segment_mask`), `printing` = `printing_mask`, `capture` = `capture_ids`.
+    """
+    span = np.zeros(seg.shape[0], dtype=bool)
+    for run in np.unique(capture):
+        filament = np.flatnonzero((capture == run) & seg & printing)
+        if filament.size:
+            span[filament[0]:filament[-1] + 1] = True
+    return span
+
+
 def plateau_levels(values: np.ndarray, times: np.ndarray, min_dwell_s: float = MIN_LEVEL_DWELL_S,
                    decimals: int = LEVEL_DECIMALS) -> np.ndarray:
     """Per-sample LEVEL of a stepwise channel (e.g. the belt speed): its value where it is held, NaN elsewhere.

@@ -20,6 +20,10 @@ Stepwise also draws a **count strip** under the plot, on the same speed axis: pe
 gaps) the drawn numbers rest on — the per-run datapoints of a segment/defect feature, or the segments the
 profiles of a per-profile feature come from (see `FeaturePlcPlot._level_counts`).
 
+**Break features** (stepwise only, computed here from the cache): `breakDensity` (breaks per m of belt) and
+`breakFrequency` (breaks per s of printing). Each run's stretch on one level of the x channel is cut into equal belt pieces of about 1 m (`BREAK_PIECE_M`); one value per piece, drawn
+like a segment feature (box from 4 pieces, pieces counted in the strip).
+
 Single vs multiple features (auto-switch):
 - **one** feature shown -> the rich single-feature view in real units: a box or violin per level
   (stepwise), or a hexbin density + central-per-bin trend + spread band (continuous).
@@ -52,7 +56,8 @@ from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_co
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
-    IDLE_SPEED, _contiguous_runs, _segment_mask, capture_ids, channel_levels, printing_mask,
+    DEPOSITION_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, capture_ids,
+    channel_levels, filament_span, printing_mask, profile_advance_distances,
 )
 from profilePointsClass import profileData
 
@@ -97,11 +102,17 @@ DEFAULT_FEATURES: tuple[str, ...] = (
 _STATS = ("median", "mean")  # central statistic for the boxes / trend / overlay lines (stat toggle)
 _SHAPES = ("box", "violin")  # single-feature stepwise distribution shape (shape toggle)
 
-# "Run" features are one value broadcast across a whole run, so in the stepwise view they are aggregated
-# per run (one datapoint per segment/defect), not per profile. Everything else stays per-profile.
+# "Run" features are one value per run — a segment, a defect, or a belt piece — so in the stepwise view they are
+# aggregated per run (one datapoint each), not per profile. Everything else stays per-profile.
 SEGMENT_FEATURES = ("segmentVolume", "segmentLength", *_SEGMENT_SHAPE_FEATURES)  # per filament segment
 DEFECT_FEATURES = ("defectLength",)                    # per defect (run of flat / pure-floor profiles)
-RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES
+# Break features: how often the filament breaks, computed here from the cache (no stored field). Each run's
+# stretch on one level of the x channel is cut into equal belt pieces of about BREAK_PIECE_M (`_cut_pieces`);
+# one value per piece. A break = a gap with filament on both sides (`_break_starts`), as isContinuousZone and
+# featureRates' pooled breakRate count them. breakFrequency is probably temporary (2026-12).
+BREAK_FEATURES = ("breakDensity", "breakFrequency")  # breaks / m, breaks / s
+BREAK_PIECE_M = 1.0         # belt length of a piece (m): a stretch of L m is cut into round(L / 1 m) equal pieces
+RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES + BREAK_FEATURES
 MAX_RUN_LENGTH_MM = 500.0   # runs longer than 0.5 m are dropped (a long continuous filament/defect isn't interesting)
 MIN_RUNS_FOR_BOX = 4        # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
 _LAYOUTS = ("overlay", "panels")  # stepwise compare view: the groups as lines on one axes / one box-plot panel each
@@ -249,14 +260,43 @@ class FeaturePlcPlot:
                     values[f] = (float(v) * FEATURE_DISPLAY[f][1]
                                  if v is not None and np.isfinite(float(v)) else np.nan)
                 self._runs[kind_key].append((idx, length_mm, values))
-        # per-run normalisation scale for the run features (values within the length cutoff)
+        # break features: where the breaks are, the belt between each run's first and last filament (the empty
+        # lead-in / run-out is no print), the belt travel per profile (m) and the deposition speed (for
+        # breaks / s); the belt pieces of each channel are cut on first use (`_break_pieces`)
+        self._full_capture = capture
+        self._full_break = _break_starts(seg, capture)
+        self._full_span = filament_span(seg, printing, capture)
+        self._full_dist_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
+        self._full_dep_speed = _feature_values(profiles, DEPOSITION_SPEED)
+        self._pieces: dict[str, list] = {}
+        # per-run normalisation scale for the run features (values within the length cutoff; break features:
+        # their pieces on the initial channel)
         for f in self._features:
-            if f in RUN_FEATURES:
+            if f in BREAK_FEATURES:
+                vals = np.array([v[f] for _, _, v in self._break_pieces(self._channel)], dtype=float)
+            elif f in RUN_FEATURES:
                 bucket = "segment" if f in SEGMENT_FEATURES else "defect"
                 vals = np.array([v[f] for _, length_mm, v in self._runs[bucket]
                                  if length_mm <= MAX_RUN_LENGTH_MM], dtype=float)
-                if vals.size:
-                    self._scale[f] = _scale_range(vals, CLIP_PERCENTILE)
+            else:
+                continue
+            if vals.size:
+                self._scale[f] = _scale_range(vals, CLIP_PERCENTILE)
+
+    def _break_pieces(self, channel: str) -> list[tuple[float, np.ndarray, dict[str, float]]]:
+        """The belt pieces of the break features on `channel` (cut once per channel, then kept): every run's
+        stretch of printing profiles on one level of the channel — only between the run's first and last
+        filament (`filament_span`) — cut by `_cut_pieces`. Each entry is (level, profile indices into the full
+        list, {break feature: value})."""
+        if channel not in self._pieces:
+            level, printing = self._full_level[channel], self._full_printing & self._full_span
+            pieces = []
+            for lv in np.unique(level[printing & np.isfinite(level)]):
+                for stretch in _contiguous_runs(printing & (level == lv), self._full_capture):
+                    pieces.extend((float(lv), idx, values) for idx, values in _cut_pieces(
+                        stretch, self._full_dist_m, self._full_break, self._full_dep_speed))
+            self._pieces[channel] = pieces
+        return self._pieces[channel]
 
     # --- statistics -----------------------------------------------------------------------------
     def _spearman(self, xv: np.ndarray, yv: np.ndarray) -> float:
@@ -292,8 +332,11 @@ class FeaturePlcPlot:
         A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one level of `channel`
         over its printing profiles, touches a transient of it, or has no printing profile with channel
         data — so each surviving run sits at exactly one level. `group` (compare view) keeps only the
-        segments / defects of that group of the active "compare by" mode.
+        segments / defects of that group of the active "compare by" mode. A break feature takes one value per
+        belt piece instead (`_break_pieces`; every piece sits on one level by construction).
         """
+        if feature in BREAK_FEATURES:
+            return self._break_level_values(feature, channel, group)
         bucket = "segment" if feature in SEGMENT_FEATURES else "defect"
         chan, level, printing = self._full_chan[channel], self._full_level[channel], self._full_printing
         member = self._group_full[self._compare]
@@ -315,6 +358,20 @@ class FeaturePlcPlot:
             key = float(lv[0])
             per_level.setdefault(key, []).append(values[feature])
             counts[key] = counts.get(key, 0) + 1
+        return per_level, counts
+
+    def _break_level_values(self, feature: str, channel: str, group: "int | None" = None) -> tuple[dict, dict]:
+        """`_run_level_values` for a break feature: its value of every belt piece on `channel`, by level
+        (`group`: only the pieces of that compare group). A piece without a value (breakFrequency of a piece
+        without a valid deposition speed) is left out."""
+        member = self._group_full[self._compare]
+        per_level: dict[float, list[float]] = {}
+        counts: dict[float, int] = {}
+        for lv, idx, values in self._break_pieces(channel):
+            if (group is not None and member[int(idx[0])] != group) or not np.isfinite(values[feature]):
+                continue
+            per_level.setdefault(lv, []).append(values[feature])
+            counts[lv] = counts.get(lv, 0) + 1
         return per_level, counts
 
     def _binned_trend(self, xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -781,12 +838,15 @@ class FeaturePlcPlot:
         """How many segments (or gaps) `feature`'s numbers at each level rest on — exactly the ones drawn.
 
         A run feature: the segments / gaps `_run_level_values` keeps (≤ `MAX_RUN_LENGTH_MM`, on one level, a
-        value for this feature). A per-profile feature: the segments the shown profiles with a value come from
-        (a segment spanning two levels counts at both). `group` = one group of the compare view. Returns
-        (level -> count, what is counted, whether a box needs `MIN_RUNS_FOR_BOX` of them)."""
+        value for this feature), or a break feature's belt pieces. A per-profile feature: the segments the
+        shown profiles with a value come from (a segment spanning two levels counts at both). `group` = one
+        group of the compare view. Returns (level -> count, what is counted, whether a box needs
+        `MIN_RUNS_FOR_BOX` of them)."""
         if feature in RUN_FEATURES:
             _, counts = self._run_level_values(feature, self._channel, group)
-            return counts, ("gaps" if feature in DEFECT_FEATURES else "segments"), True
+            noun = ("belt pieces" if feature in BREAK_FEATURES else "gaps" if feature in DEFECT_FEATURES
+                    else "segments")
+            return counts, noun, True
         xr, yv = self._level[self._channel], self._phys[feature]
         sel = np.isfinite(yv) & (self._seg_id >= 0)
         if group is not None:
@@ -831,9 +891,13 @@ class FeaturePlcPlot:
         ax.tick_params(labelsize=8)
         ax.grid(True, axis="y", alpha=0.3)
         notes = []
-        if True in kinds:
-            notes.append(f"per segment / gap: those ≤ {MAX_RUN_LENGTH_MM:g} mm on one level"
-                         + (f"; light = fewer than {MIN_RUNS_FOR_BOX} (no box)" if light else ""))
+        light_note = f"; light = fewer than {MIN_RUNS_FOR_BOX} (no box)" if light else ""
+        if any(f in RUN_FEATURES and f not in BREAK_FEATURES for f, _, _ in counted):
+            notes.append(f"per segment / gap: those ≤ {MAX_RUN_LENGTH_MM:g} mm on one level" + light_note)
+            light_note = ""
+        if any(f in BREAK_FEATURES for f, _, _ in counted):
+            notes.append(f"per belt piece: each run's stretch on one level cut into ~{BREAK_PIECE_M:g} m pieces"
+                         + light_note)
         if False in kinds:
             notes.append("per profile: the segments the profiles come from")
         ax.set_title("counted " + "  |  ".join(notes), fontsize=8, loc="left", color="0.35", pad=3)
@@ -955,6 +1019,46 @@ def _segment_ids(seg: np.ndarray, capture: np.ndarray) -> np.ndarray:
     for number, idx in enumerate(_contiguous_runs(seg, capture)):
         ids[idx] = number
     return ids
+
+
+def _break_starts(seg: np.ndarray, capture: np.ndarray) -> np.ndarray:
+    """True at the first profile of every BREAK: a gap (run of `~seg`) with filament on both sides within one
+    capture. A gap at the start or end of a run is none (the print starts or stops there)."""
+    n = seg.shape[0]
+    starts = np.zeros(n, dtype=bool)
+    for idx in _contiguous_runs(~seg, capture):
+        first, last = int(idx[0]), int(idx[-1])
+        if 0 < first and last < n - 1 and capture[first - 1] == capture[first] and capture[last + 1] == capture[last]:
+            starts[first] = True
+    return starts
+
+
+def _cut_pieces(stretch: np.ndarray, dist_m: np.ndarray, breaks: np.ndarray, speed: np.ndarray,
+                piece_m: float = BREAK_PIECE_M) -> list[tuple[np.ndarray, dict[str, float]]]:
+    """Cut one stretch (profile indices of one run on one level) into round(length / `piece_m`) equal belt pieces
+    and measure the breaks in each: `breakDensity` (breaks per m of belt), `breakFrequency` (breaks per s of
+    printing — the piece's time at the deposition speed `speed`, m/s; NaN where that speed is not valid). A
+    stretch shorter than half a piece gives none.
+
+    `dist_m` = belt travel per profile (m), `breaks` = `_break_starts`; both over the full profile list."""
+    length = float(dist_m[stretch].sum())
+    count = int(round(length / piece_m))
+    if count == 0:
+        return []
+    begin = np.cumsum(dist_m[stretch]) - dist_m[stretch]          # belt position where each profile begins (m)
+    part = np.minimum((begin / (length / count)).astype(int), count - 1)
+    pieces = []
+    for number in range(count):
+        idx = stretch[part == number]
+        metres = float(dist_m[idx].sum())
+        if metres <= 0.0:
+            continue
+        n_breaks = int(breaks[idx].sum())
+        v = speed[idx]
+        seconds = float(np.sum(dist_m[idx] / v)) if np.all(np.isfinite(v) & (v > 0)) else np.nan
+        pieces.append((idx, {"breakDensity": n_breaks / metres,
+                             "breakFrequency": n_breaks / seconds}))
+    return pieces
 
 
 def _write_level_counts(ax: plt.Axes, levels: np.ndarray, counts: dict, small: bool = False) -> None:

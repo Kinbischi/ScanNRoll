@@ -26,7 +26,8 @@ in the group's colour (`compareGroups`). One run, or one group, draws exactly th
 Each metric is a small function in `RATE_METRICS` mapping the shared `_RateContext` to `{speed: (value, n)}`;
 add an entry to extend the plot (a reusable "channel" for any per-speed rate/fraction). Shipped metrics:
 - `neckRate`         necks per metre of filament (pooled from the per-profile `segmentNeck` marker)
-- `breakRate`        bead breaks (defect gaps) per metre of print
+- `breakRate`        bead breaks (defect gaps) per metre of print (belt between each run's first and last
+                     filament only — `filament_span`; the empty run-out is no print)
 - `ruptureFraction`  fraction of segments that ended in a rupture
 
 Complements `featurePlcTrends` (per-segment distributions), `featureComparison` (feature-vs-time) and the 3D
@@ -43,7 +44,7 @@ from compareGroups import COMPARE_BY, compare_groups, run_count
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     DEPOSITION_SPEED, IDLE_SPEED, LEVEL_DECIMALS, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask,
-    capture_ids, channel_levels, printing_mask, profile_advance_distances,
+    capture_ids, channel_levels, filament_span, printing_mask, profile_advance_distances,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,9 @@ class _RateContext:
         # MIN_LEVEL_DWELL_S), which belongs to no level.
         self.level = channel_levels(profiles, speed_field)
         self.level[~self.printing | (self.level == idle_speed)] = np.nan
+        # The belt before a run's first and after its last filament is no print (e.g. the print stopping while
+        # the pump is still logged on): no level, so its empty belt and its end gap are no break / no length.
+        self.level[~filament_span(self.seg, self.printing, self.capture)] = np.nan
         self.levels = sorted({float(lv) for lv in self.level[np.isfinite(self.level)]})
 
     def length_m(self, mask: "np.ndarray | None" = None) -> "dict[float, float]":

@@ -55,6 +55,7 @@ SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning",
 # Both width measures (flank/outer) and both heights (p95/smooth) are included, as in the heat map / other 2D plots.
 PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
                 "segmentVolume", "segmentLength", "defectLength",
+                "breakDensity", "breakFrequency",  # per ~1 m belt piece; frequency likely temporary
                 "pipePressureDifference", "conveyorExtrusionVelocityDifference",
                 *SEGMENT_SHAPE_FEATURES)
 

@@ -55,6 +55,9 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [ ] **Show the continuous zone per speed** (`isContinuousZone`, 2026-12). Decided to wait: options are a
       shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a rate
       metric "continuous share of the printed length" in `featureRates`.
+- [ ] **Keep or drop `breakFrequency`** (stepwise break feature, 2026-12): added next to `breakDensity` as
+      "probably temporary" (`breakSpacing` was dropped 2026-12-04). To drop it: `BREAK_FEATURES`, `_cut_pieces`,
+      `PLC_FEATURES`, `FEATURE_DISPLAY`, `SELECTOR_CATEGORIES`, `tests/test_break_features.py`, the docs.
 - [ ] **The heat-map window lags / sticks when dragged between monitors with different scaling** (here:
       laptop 125 %, external 4K 150 %; Intel + NVIDIA graphics). Measured off-screen, one resize of the window
       costs ≈ 50–80 ms (the corner-annotation feature title refits its font: ≈ 15–40 ms of that; the

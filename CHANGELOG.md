@@ -21,6 +21,26 @@ This project does not yet use formal version numbers; changes accumulate under
   breaking zones are short too), 2 m windows too (the speed plateaus are short). `isContinuousFilament` (now
   `isLongSegment`) is unchanged (it still decides which segments the shape analysis skips). Heat map: `contZone` button in the
   `segFlags` sub-panel. How to show it per speed (plot shading, a rate) is still open.
+- **Stepwise plot: break features — how often the filament breaks, per speed level** (`featurePlcTrends.py`,
+  `BREAK_FEATURES`, `_break_starts` / `_cut_pieces`; computed from the cache, no reprocess). Each run's stretch
+  on one level is cut into equal belt pieces of about 1 m (`BREAK_PIECE_M`); one value per piece:
+  `breakDensity` (breaks / m of belt) and `breakFrequency` (breaks / s at the deposition speed, probably
+  temporary). A third one, `breakSpacing` (mm of belt per break), was tried and dropped: it is
+  1000 / `breakDensity` per piece, and a piece without a break has no spacing, so it left out exactly the most
+  continuous pieces. A break = a gap with filament on both sides, as in
+  `isContinuousZone` and the rates plot's pooled `breakRate`; only the belt between each run's first and last
+  filament counts (`filament_span`: when the print stops before the pump is logged off — Exp2Good1 / Exp3Good1
+  end with ~1 m of empty belt at 0.22 m/s — that is no print, not "no breaks"). Chosen from a try-out of five
+  ways (one value per run, ~1 m / ~0.5 m pieces, a sliding 1 m window per profile, 1 / (segment + gap)): the
+  1 m pieces give boxes at almost every level and average to the pooled rate; 0.5 m pieces add no information
+  but quantise the values in steps of 2/m and multiply the outliers (Sept 0.22: 16 vs 2); 1 / (segment + gap)
+  was 4× too high at 0.10 m/s (a continuous stretch forms no such piece). Breaking is very regular (break counts
+  per 1 m piece vary 0.29× as much as random), so one piece is good to ~±1.4/m and a pooled level to ~±0.5/m;
+  the main uncertainty is between runs. W/C 1.375 (8 runs incl. Exp3Good3Inverse): ~1/m at 0.10 m/s; rupture
+  starts at 0.11 (VMA 1 %: 6.8/m) or 0.12–0.13 (VMA 0 / 0.5 %), peaks at 8–9/m at 0.12–0.13 and falls to
+  5.3–6.4/m at 0.22 (VMA 1 % lowest) — the gaps grow with speed (19 → 81 mm) while the segments stay 75–90 mm,
+  so breaks per second still rise (~1.0 → 1.2–1.6/s). May W/C 1.3: 3–5/m from 0.06 m/s. Other plot numbers
+  unchanged (baseline: only new break entries).
 - **Stepwise feature-vs-PLC plot: a count strip under the plot shows how many segments each speed level
   rests on** (`featurePlcTrends.py`, `_level_counts` / `_draw_count_strip`). Same speed axis (zoom-linked),
   log count scale so a level resting on one segment stays visible next to one resting on 80. It counts exactly
@@ -53,6 +73,10 @@ This project does not yet use formal version numbers; changes accumulate under
   `longSeg`; `segmentShapeStatus` code 2 reads "long" instead of "continuous"). The flag means "one segment
   > 600 mm" and read too much like the new `isContinuousZone`. Stored in the cache under the new name (all ten
   runs reprocessed, values identical to the old field); an old cache still loads, the flag is then unset.
+- **`breakRate` (rates plot) counts only the belt between each run's first and last filament**
+  (`filament_span`, also used by the stepwise break features): the empty belt when a print stops before the
+  pump is logged off, and the gap after the last filament, are no print. Baseline: May Exp1 at 0.16 m/s 26 →
+  25 breaks, 4.92 → 4.76/m (deposition speed); everything else identical.
 - **The 3D preprocessing (debug) cell lays the profiles out on the snake path again** (`dataAnalysis.py`,
   `PATH_LAYOUT = "snake"`; the switch to `"linear"` stays). The heat-map and tuning cells were already snake.
 - **`flowVelocity` is no longer offered in any plot** (`plcData.DERIVED_PLC_COLUMNS`,

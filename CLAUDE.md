@@ -39,6 +39,9 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
 - **Continuous zone vs breaking zone** = whether a stretch was printed as continuous filament (an occasional
   rupture included; `isContinuousZone`) or ruptures every ~10 cm — decided per profile from a 1 m window of belt
   travel (`classify_continuous_zones`). Not the same as `isLongSegment` (one segment > 600 mm).
+- **Break density** = how often the filament breaks at one speed: `breakDensity`, breaks per m of belt, one
+  value per ~1 m belt piece of a run's stretch on one speed level. Computed in the stepwise plot only
+  (`featurePlcTrends`), not stored.
 - **Segment shape** = how a segment's cross-section evolves along its length (`measure_segment_shape`):
   a startup bulge, a slight **body taper**, and usually an **abrupt end rupture**. Summarised per segment
   by `segmentBodyThinning`/`segmentBodyThinningStability` (thinning), `segmentCriticalArea` +
