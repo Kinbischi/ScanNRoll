@@ -37,12 +37,11 @@ PLC_COLUMNS: tuple[str, ...] = (
 )
 
 # Derived PLC channels: computed from the raw log columns, not parsed from the CSV. Each is a
-# `profileData` @property (e.g. `pipePressureDifference = pressurePipeStart - pressurePipeEnd`), so it
-# needs no cache slot. `PLC_COLUMNS` alone drives CSV parsing; `ALL_PLC_COLUMNS` is the channel set the
-# plots offer (raw + deposition + derived) — use it in FEATURE_DISPLAY, the selector grouping, and the
-# plot cells. `flowVelocity` (total pump flow / nozzle area) stays a property — the velocity difference is
-# computed from it — but is not offered: with the pump only ever off or at 1.03 L/min it is 0 or 0.0546 m/s.
-DERIVED_PLC_COLUMNS: tuple[str, ...] = ("pipePressureDifference", "conveyorExtrusionVelocityDifference")
+# `profileData` @property (`drawRatio = rollerbandSpeed / extrusionSpeed`, `pipePressureDifference =
+# pressurePipeStart - pressurePipeEnd`), so it needs no cache slot. `extrusionSpeed` (total pump flow / nozzle
+# area) is a property too — the draw ratio is computed from it — but is not offered: the mortar pump is only
+# ever off or at 1.03 L/min, so it is 0 or 0.0546-0.0578 m/s (the second pump adds a little in May Exp2 / Exp3).
+DERIVED_PLC_COLUMNS: tuple[str, ...] = ("drawRatio", "pipePressureDifference")
 
 # Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
 # time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` and `depositionPumpFlow` (stored on
@@ -52,9 +51,17 @@ DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "depositionPumpFlow")
 SPEED_CHANNEL = "rollerbandSpeed"   # belt speed (m/s): integrated to belt travel; also marks belt stop / start
 PUMP_CHANNEL = "mortarPumpFlow"     # mortar pump flow (L/min)
 NOZZLE_TO_SENSOR_DISTANCE_M = 0.5   # belt travel (m) from the nozzle to the sensor's laser line — one value for all runs
-_after_speed = PLC_COLUMNS.index(SPEED_CHANNEL) + 1
-ALL_PLC_COLUMNS: tuple[str, ...] = (
-    PLC_COLUMNS[:_after_speed] + DEPOSITION_COLUMNS + PLC_COLUMNS[_after_speed:] + DERIVED_PLC_COLUMNS)
+# The channels the plots offer (raw + deposition + derived), grouped by what they describe: (row label, channels).
+# `PLC_COLUMNS` alone drives CSV parsing; `ALL_PLC_COLUMNS` (the groups in order) is the set the plots offer —
+# use it in FEATURE_DISPLAY, the selector grouping and the plot cells; the heat map gives each group its own rows.
+PLC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("speed", ("rollerbandSpeed", "depositionSpeed", "drawRatio")),
+    ("flow", ("mortarPumpFlow", "depositionPumpFlow", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow")),
+    ("press", ("pressurePipeStart", "pressurePipeEnd", "pipePressureDifference", "pressurePrintHead")),
+    ("head", ("printHeadMixxingSpeed", "printHeadTorque")),
+    ("belt", ("rollerbandHeight",)),
+)
+ALL_PLC_COLUMNS: tuple[str, ...] = tuple(channel for _, channels in PLC_GROUPS for channel in channels)
 
 # Windows FILETIME counts 100 ns ticks since 1601-01-01 UTC; convert to Unix seconds by
 # dividing by the ticks-per-second and shifting the epoch by the 1601->1970 gap.

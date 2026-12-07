@@ -55,7 +55,7 @@ SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning",
 PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
                 "segmentVolume", "segmentLength", "defectLength",
                 "breakDensity", "breakFrequency",  # per ~1 m belt piece; frequency likely temporary
-                "pipePressureDifference", "conveyorExtrusionVelocityDifference",
+                "pipePressureDifference", "drawRatio",
                 *SEGMENT_SHAPE_FEATURES)
 
 # Heat-map features: geometry + PLC colour the filament points; defectLength, the 0/1 flags, the segmentSection

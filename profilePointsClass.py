@@ -2,7 +2,7 @@ import numpy as np
 from dataclasses import dataclass
 from typing import Optional
 
-# --- flowVelocity: nozzle geometry + pump-flow unit conversions (see profileData.flowVelocity) ---
+# --- extrusionSpeed: nozzle geometry + pump-flow unit conversions (see profileData.extrusionSpeed) ---
 NOZZLE_DIAMETER_M = 0.02                                          # round nozzle, 2 cm diameter
 NOZZLE_AREA_M2 = float(np.pi * (NOZZLE_DIAMETER_M / 2.0) ** 2)    # nozzle cross-section (~3.1416e-4 m^2)
 # Convert each pump channel's raw PLC unit to a COMMON volumetric flow in m^3/s before summing, so the
@@ -115,8 +115,8 @@ class profileData:
         return self.pressurePipeStart - self.pressurePipeEnd
 
     @property
-    def flowVelocity(self) -> Optional[float]:
-        """Extrusion velocity through the nozzle (m/s): total volumetric pump flow / nozzle cross-section.
+    def extrusionSpeed(self) -> Optional[float]:
+        """Speed at which the material leaves the nozzle (m/s): total volumetric pump flow / nozzle cross-section.
 
         total flow = mortarPumpFlow (L/min) + viscoPump1_VMAflow + viscoPump2_AcceleratorFlow (both
         mL/min), each converted to m^3/s (`FLOW_TO_M3_PER_S`), divided by the round-nozzle area
@@ -131,15 +131,19 @@ class profileData:
         return total / NOZZLE_AREA_M2                                               # m/s
 
     @property
-    def conveyorExtrusionVelocityDifference(self) -> Optional[float]:
-        """Conveyor-minus-extrusion velocity (m/s): `rollerbandSpeed - flowVelocity`. Positive = the belt
-        outruns extrusion (stretching / thinning); negative = material leaves the nozzle faster than the belt
-        carries it away (over-supply / bead thickens). Both terms are m/s. Derived from the joined PLC
-        channels, so it needs no cache slot and no reprocess. None if either velocity is missing."""
-        fv = self.flowVelocity
-        if fv is None or self.rollerbandSpeed is None:
+    def drawRatio(self) -> Optional[float]:
+        """Draw ratio (dimensionless): belt speed / extrusion speed (`rollerbandSpeed / extrusionSpeed`). 1 = the
+        belt carries the material away exactly as fast as it leaves the nozzle; > 1 = the belt stretches it
+        (thinning); < 1 = the material piles up (the bead thickens). The standard quantity of extrusion / fibre
+        drawing; dimensionless, so it stays comparable if a run uses another pump flow. Derived from the joined
+        PLC channels, so it needs no cache slot and no reprocess. None if either speed is missing or the mortar
+        pump is off — then nothing is printed, even if a dosing pump still runs (May Exp2 / Exp3: water alone
+        would give a ratio of ~9)."""
+        extrusion = self.extrusionSpeed
+        if (extrusion is None or self.rollerbandSpeed is None or self.mortarPumpFlow is None
+                or self.mortarPumpFlow <= 0.0):
             return None
-        return self.rollerbandSpeed - fv
+        return self.rollerbandSpeed / extrusion
 
     """
     # only trust this formula for profiles with monotonically rising x values (not the ones where "points are below each other")

@@ -100,6 +100,18 @@ This project does not yet use formal version numbers; changes accumulate under
   the group colour, in the multi-feature overlay in the line colour. It takes over the pooled `breakRate` of the
   removed rates plot: on May Exp1 identical at five speeds, one break more / less at 0.14 / 0.16 m/s (a gap at a
   level border counts where it starts, not by its median speed). `regressionCheck` records the pooled values.
+- **Draw ratio replaces the conveyor-minus-extrusion velocity difference** (`profileData.drawRatio` = belt speed /
+  extrusion speed, dimensionless; the property `flowVelocity` is renamed `extrusionSpeed`). 1 = the belt carries
+  the material away as fast as it leaves the nozzle; > 1 = stretched. With the mortar pump at 1.03 L/min the
+  extrusion speed is 0.0546 m/s, so 0.02–0.22 m/s give 0.37–4.03 (rupture starts at ~2.0–2.4); in May Exp2 /
+  Exp3 the second pump (60–120 mL/min) lowers it to 0.98–1.10 at 0.06 m/s. Empty while the mortar pump is off
+  (May Exp2's run-out with only the water pump running would otherwise read ~9). Offered everywhere the
+  difference was (heat map, feature-vs-time, continuous, stepwise y, proportionality) and **new as a stepwise
+  x channel**: its levels are the belt-speed levels divided by the extrusion speed, rounded to 0.01
+  (`channel_levels`, `DRAW_RATIO_DECIMALS`), so ramps stay out as for the belt speed; the heat map labels them on
+  the colour bar.
+- **PLC channels grouped by what they describe** (`plcData.PLC_GROUPS`: speed / flow / press / head / belt).
+  `ALL_PLC_COLUMNS` follows that order in every plot; the heat map gives each group a labelled row (or two).
 
 ### Removed
 - **Necking removed completely** (`segmentShape.py`: the neck detector `_detect_necks` / `_neck_marker` /

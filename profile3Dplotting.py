@@ -4,7 +4,7 @@ from typing import cast
 
 import numpy as np
 import pyvista as pv
-from plcData import ALL_PLC_COLUMNS
+from plcData import ALL_PLC_COLUMNS, PLC_GROUPS
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import _is_segment, capture_ids, channel_levels, profile_advance_distances
 from vtkmodules.util.numpy_support import numpy_to_vtk
@@ -80,9 +80,9 @@ FEATURE_DISPLAY = {
     **{name: (name, 1.0, "") for name in ALL_PLC_COLUMNS},
     # PLC channels whose real units ARE known -> label them (overrides the blank above). Beyond nicer axis
     # labels, this lets the "keep units" overlay put same-unit features on one real axis: rollerbandSpeed
-    # shares m/s with flowVelocity, and the pump flows share a convertible flow family (see shared_unit).
-    "flowVelocity": ("flowVelocity", 1.0, "m/s"),   # total pump flow / nozzle area (m/s; comparable to rollerbandSpeed)
-    "conveyorExtrusionVelocityDifference": ("conveyorExtrusionVelocityDifference", 1.0, "m/s"),  # rollerbandSpeed - flowVelocity
+    # shares m/s with extrusionSpeed, and the pump flows share a convertible flow family (see shared_unit).
+    "extrusionSpeed": ("extrusionSpeed", 1.0, "m/s"),  # total pump flow / nozzle area (m/s; comparable to rollerbandSpeed)
+    "drawRatio": ("drawRatio", 1.0, ""),               # belt speed / extrusion speed (dimensionless)
     "rollerbandSpeed": ("rollerbandSpeed", 1.0, "m/s"),
     # depositionSpeed = the belt speed when the scanned cross-section left the nozzle. Same colour group as
     # rollerbandSpeed (the speed at scan time), so one colour means one speed in both views and switching
@@ -130,7 +130,7 @@ _TICK_LABELS: dict[str, dict[float, str]] = {
                                                   "isContinuousZone")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
 }
-_TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed"})
+_TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed", "drawRatio"})
 _TICK_VALUE_FEATURES = frozenset({"mortarPumpFlow", "depositionPumpFlow", "printHeadMixxingSpeed",
                                   "rollerbandHeight", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow"})
 _MAX_VALUE_TICKS = 6  # more distinct values than this -> numeric ticks (labels would crowd the bar)
@@ -254,7 +254,7 @@ _PLC_LABEL: dict[str, str] = {
     "pressurePrintHead": "pPrintHead", "printHeadMixxingSpeed": "mixSpeed", "printHeadTorque": "torque",
     "rollerbandHeight": "rbHeight", "rollerbandSpeed": "rbSpeed", "viscoPump1_VMAflow": "visco1",
     "viscoPump2_AcceleratorFlow": "visco2", "pipePressureDifference": "pPipeDiff",
-    "flowVelocity": "flowVel", "conveyorExtrusionVelocityDifference": "conv-extrVel",
+    "drawRatio": "drawRatio",
     "depositionSpeed": "depSpeed", "depositionPumpFlow": "depFlow",
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
@@ -933,7 +933,8 @@ class plottingClass:
         (Geometry / Segment / PLC / Other). Related features share one row as `rowlabel [lbl] [lbl] …`
         to save height: FEATURE_DISPLAY colour pairs (width/area) as `measure [method] [method]`, the
         segment-shape features by phase via FEATURE_UI (startup / body / rupture / runs / flags), and the
-        PLC channels packed `_PLC_PER_ROW` per row with short labels; other features get a full-name row.
+        PLC channels by `PLC_GROUPS` (speed / flow / pressure / head / belt), `_PLC_PER_ROW` per row with short
+        labels; other features get a full-name row.
         Clicking one makes it the active feature and deselects the others (radio). Bottom-anchored
         (survives a resize); reads top-to-bottom.
 
@@ -951,9 +952,12 @@ class plottingClass:
             if not feats:
                 continue
             rows.append(("header", name))
-            if name == "PLC":  # pack channels a few per row (short labels, no row label)
-                for i in range(0, len(feats), _PLC_PER_ROW):
-                    rows.append(("features", None, [(f, _PLC_LABEL.get(f, f)) for f in feats[i:i + _PLC_PER_ROW]]))
+            if name == "PLC":  # per channel group (speed / flow / …): a row label, a few channels per row
+                for group, channels in PLC_GROUPS:
+                    present = [f for f in channels if f in feats]
+                    for i in range(0, len(present), _PLC_PER_ROW):
+                        rows.append(("features", group if i == 0 else "",  # "": indented, no label
+                                     [(f, _PLC_LABEL.get(f, f)) for f in present[i:i + _PLC_PER_ROW]]))
             else:
                 groups: dict[str, list[tuple[str, "str | None"]]] = {}
                 for f in feats:  # group by FEATURE_UI row group, else by FEATURE_DISPLAY colour group
@@ -983,7 +987,7 @@ class plottingClass:
             elif item[0] == "features":
                 _, row_label, items = item
                 pitch = size + 8 + int(max(len(lbl) for _, lbl in items) * _SELECTOR_CHAR_PX) + 8
-                bx0 = x + (label_col if row_label else 2)
+                bx0 = x + (label_col if row_label is not None else 2)  # "" = a group's further row
                 if row_label:
                     self.plotter.add_text(row_label, position=(x, y + 5), font_size=12)
                 for j, (feature, lbl) in enumerate(items):

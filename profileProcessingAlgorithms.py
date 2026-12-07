@@ -231,6 +231,8 @@ MIN_LEVEL_DWELL_S = 5.0   # a stepwise channel's value held for less than this (
                           # blip), not a level. Measured: transients last <= 1.7 s, the shortest real plateau 10.6 s
 LEVEL_DECIMALS = 6        # rounding that groups a stepwise channel's values into levels
 DEPOSITION_SPEED = "depositionSpeed"  # the belt speed when a cross-section was laid down; its levels: deposition_levels
+DRAW_RATIO = "drawRatio"  # belt speed / extrusion speed (a profileData property); its levels: the belt-speed levels / it
+DRAW_RATIO_DECIMALS = 2   # drawRatio levels rounded to 0.01 — a ratio of two held values; a finer step means nothing
 
 
 def profile_times(profiles: list[profileData]) -> np.ndarray:
@@ -364,9 +366,11 @@ def channel_levels(profiles: list[profileData], channel: str) -> np.ndarray:
     a transient (a ramp step, a blip) or where unknown.
 
     A channel read at scan time is judged on the profile sequence (`plateau_levels` over `profile_times`);
-    `depositionSpeed` on the belt-speed log around the deposition moment (`deposition_levels`). In a list
-    holding several runs (`capture_ids`) each run is judged on its own, so a plateau never continues from
-    the end of one run into the start of the next.
+    `depositionSpeed` on the belt-speed log around the deposition moment (`deposition_levels`); `drawRatio`
+    takes the levels of the belt speed it is computed from, divided by each profile's extrusion speed (rounded
+    to `DRAW_RATIO_DECIMALS`), so a ramp step or blip of the belt is no ratio level either. In a list holding
+    several runs (`capture_ids`) each run is judged on its own, so a plateau never continues from the end of one
+    run into the start of the next.
     """
     levels = np.full(len(profiles), np.nan)
     ids = capture_ids(profiles)
@@ -375,9 +379,23 @@ def channel_levels(profiles: list[profileData], channel: str) -> np.ndarray:
         run = [profiles[int(i)] for i in index]
         if channel == DEPOSITION_SPEED:
             levels[index] = deposition_levels(run)
+        elif channel == DRAW_RATIO:
+            belt = plateau_levels(_field_values(run, "rollerbandSpeed"), profile_times(run))
+            ratio = _ratio_levels(belt, _field_values(run, "extrusionSpeed"))
+            ratio[~np.isfinite(_field_values(run, DRAW_RATIO))] = np.nan  # no ratio (e.g. mortar pump off): no level
+            levels[index] = ratio
         else:
             levels[index] = plateau_levels(_field_values(run, channel), profile_times(run))
     return levels
+
+
+def _ratio_levels(belt_levels: np.ndarray, extrusion: np.ndarray) -> np.ndarray:
+    """drawRatio levels: belt-speed levels / extrusion speed (m/s / m/s), rounded to `DRAW_RATIO_DECIMALS`; NaN
+    where the belt is on no level or the pumps are off."""
+    ratio = np.full(belt_levels.shape, np.nan)
+    ok = np.isfinite(belt_levels) & np.isfinite(extrusion) & (extrusion > 0.0)
+    ratio[ok] = np.round(belt_levels[ok] / extrusion[ok], DRAW_RATIO_DECIMALS)
+    return ratio
 
 
 def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:

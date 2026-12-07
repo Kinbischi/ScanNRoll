@@ -72,9 +72,10 @@ CLIP_PERCENTILE = (1.0, 99.0)  # robust range mapped to 0-1 for the normalised m
 # rollerbandHeight (constant here) are intentionally omitted. Constant channels (e.g. the viscotec
 # pumps at 0 in the current dataset) are still shown — see the force-show note in __init__.
 # The belt speed comes first as depositionSpeed (when the cross-section was laid down), then as
-# rollerbandSpeed (while it was scanned) — the same speed, read at two moments, for comparison.
+# rollerbandSpeed (while it was scanned) — the same speed, read at two moments, for comparison — then the
+# draw ratio (belt speed / extrusion speed).
 STEPWISE_CHANNELS: tuple[str, ...] = (
-    "depositionSpeed", "rollerbandSpeed", "printHeadMixxingSpeed", "viscoPump1_VMAflow",
+    "depositionSpeed", "rollerbandSpeed", "drawRatio", "printHeadMixxingSpeed", "viscoPump1_VMAflow",
     "viscoPump2_AcceleratorFlow",
 )
 CONTINUOUS_CHANNELS: tuple[str, ...] = (

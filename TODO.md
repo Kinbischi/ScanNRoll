@@ -81,10 +81,9 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       to 2 decimals, idle not excluded). Move it to the deposition speed + `channel_levels` +
       `printing_mask` when it is made run-aware.
 - [ ] **The derived velocity channels still pair the bead with the scan-time machine state.**
-      `flowVelocity` and `conveyorExtrusionVelocityDifference` (`profileData` properties) are computed from
-      the scan-time `rollerbandSpeed` and pump flows, so in the 0.5 m after a speed change they compare the
-      bead with a belt speed it was not laid down at. A deposition-time version would be `depositionSpeed`
-      minus the flow velocity from `depositionPumpFlow`.
+      `extrusionSpeed` and `drawRatio` (`profileData` properties) are computed from the scan-time
+      `rollerbandSpeed` and pump flows, so in the 0.5 m after a speed change they compare the bead with a belt
+      speed it was not laid down at.
 - [ ] **The other stepwise channels are still read at scan time.** `printHeadMixxingSpeed` and the two
       viscotec pump flows are constant in every run so far, so it makes no difference yet. A run that steps
       one of them needs the same treatment as the belt speed (`depositionTime` gives the moment a
