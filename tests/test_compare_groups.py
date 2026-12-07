@@ -6,11 +6,12 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from compareGroups import COMPARE_BY, compare_groups, group_index, run_count  # noqa: E402
-from featureRates import FeatureRatePlot  # noqa: E402
+from featurePlcTrends import FeaturePlcPlot  # noqa: E402
 from profilePointsClass import profileData  # noqa: E402
 
 RATE_HZ = 100.0
@@ -71,20 +72,32 @@ def test_an_untagged_list_is_one_group() -> None:
         compare_groups(profiles, "speed")
 
 
-def test_rates_per_run_add_up_to_the_rates_per_material() -> None:
-    plot = FeatureRatePlot(_three_runs(), initial="breakRate")
+def _break_plot(profiles: list[profileData]) -> FeaturePlcPlot:
+    """The stepwise plot of breakDensity vs the belt speed, drawn off-screen."""
+    return FeaturePlcPlot(profiles, kind="stepwise", features=("breakDensity",), channels=("rollerbandSpeed",),
+                          initial_feature="breakDensity")
+
+
+def test_pooled_breaks_per_run_add_up_to_those_per_material() -> None:
+    plot = _break_plot(_three_runs())
     assert list(plot._groups) == ["material", "run"]
-    breaks = {key: result["breakRate"][0.1][1] for key, result in plot._results.items() if key[2] == "scan"}
-    assert (breaks["run", 0, "scan"], breaks["run", 1, "scan"], breaks["run", 2, "scan"]) == (1, 2, 3)
-    assert breaks["material", 0, "scan"] == 1 + 3 and breaks["material", 1, "scan"] == 2
-    lengths = {key: ctx.length_m()[0.1] for key, ctx in plot._ctx.items() if key[2] == "scan"}
-    assert lengths["material", 0, "scan"] == pytest.approx(lengths["run", 0, "scan"] + lengths["run", 2, "scan"])
-    plot._on_compare("run")       # the radio callbacks redraw without error
-    plot._on_basis("deposition")
-    plot._on_compare("material")
+    pooled = {}
+    for mode, groups in (("run", 3), ("material", 2)):
+        plot._compare = mode
+        pooled[mode] = [plot._break_pooled("breakDensity", "rollerbandSpeed", g)[0.1] for g in range(groups)]
+    assert [n for _, n in pooled["run"]] == [1, 2, 3]
+    assert [n for _, n in pooled["material"]] == [1 + 3, 2]          # X = runs A + C
+    # every run has the same print length, so material X's pooled density is the mean of A's and C's
+    assert pooled["material"][0][0] == pytest.approx((pooled["run"][0][0] + pooled["run"][2][0]) / 2)
+    for mode in ("run", "material"):  # the radio callbacks redraw without error, in both layouts
+        plot._on_compare(mode)
+        plot._on_layout("panels")
+        plot._on_layout("overlay")
+    plt.close("all")
 
 
 def test_one_run_offers_no_comparison() -> None:
-    plot = FeatureRatePlot(_run("A", "X", 0.0, [True] * 800 + [False] * 200 + [True] * 1000), initial="breakRate")
+    plot = _break_plot(_run("A", "X", 0.0, [True] * 800 + [False] * 200 + [True] * 1000))
     assert list(plot._groups) == ["material"] and len(plot._groups["material"]) == 1
     assert plot._compare_radio is None
+    plt.close("all")

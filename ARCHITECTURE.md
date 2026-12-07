@@ -42,22 +42,21 @@ The system has two halves that meet at an HDF5 file:
 | ------ | -------------- | ------ |
 | `rawProfileUdpCapturing.py` | Receive sensor UDP packets, parse the binary protocol (vectorised point parse), pair Z-profile + measurement blocks, write per-profile groups to HDF5 (tagged with `source_ip`, so multiple sensors share one file). Owns `MeasurementData` and a wire-format `ProfileDataRaw`. Tuned for sustained high-rate multi-sensor capture: enlarged UDP `SO_RCVBUF`, periodic (not per-profile) flush, throttled logging, optional `x`/`z` compression flag, and an automatic **warm-up pre-check** (`rawProfileCheckCapture.summarize`) that reports per-sensor NTP sync + completeness at startup. | Active (standalone) |
 | `profilePointsClass.py` | Defines the analysis `profileData` dataclass **only** — the pure data model, no processing logic and no project imports. Besides the measured fields it carries two run tags, `experiment` and `material`, set when a run is loaded for analysis and never stored. | Active |
-| `profileProcessingAlgorithms.py` | The processing functions that operate on lists of `profileData`: rotate, level, smooth, width detection, flatness flag, floor/filament categorisation, area, filament-segment volume, run lengths, segment-run cleanup, baseline fit, moving average (+ `FLATNESS_RMS_THRESHOLD`), the along-track spacing helper `profile_advance_distances` (shared with the 3D layout), and the shared definition of a **speed level** used by the per-speed plots: `plateau_levels(values, times)` (a stepwise channel's value counts as a level only where it is held for at least `MIN_LEVEL_DWELL_S`; ramp steps and blips are transients and belong to no level), `profile_times` (the per-profile scan clock), `channel_levels` (the per-speed plots' one entry point: a scan-time channel's levels from the profile sequence, the `depositionSpeed` levels via `deposition_levels` — judged on the belt-speed log around the deposition moment), and `printing_mask` — the one definition of the profiles the per-speed statistics are built on (belt moving at the scan, `IDLE_SPEED`; mortar pump on at the deposition, `PUMP_OFF_FLOW`), and `filament_span` — the belt between each run's first and last filament laid while printing (the empty belt when a print stops before the pump is logged off is no print; used by the break features and `breakRate`). `capture_ids` numbers the runs held in one list (from the `experiment` tag); `profile_advance_distances`, `_contiguous_runs(mask, group)` and `channel_levels` use it so that nothing measured along the profile sequence reaches from one run into the next. Imports only `profilePointsClass`. | Active |
+| `profileProcessingAlgorithms.py` | The processing functions that operate on lists of `profileData`: rotate, level, smooth, width detection, flatness flag, floor/filament categorisation, area, filament-segment volume, run lengths, segment-run cleanup, baseline fit, moving average (+ `FLATNESS_RMS_THRESHOLD`), the along-track spacing helper `profile_advance_distances` (shared with the 3D layout), and the shared definition of a **speed level** used by the per-speed plots: `plateau_levels(values, times)` (a stepwise channel's value counts as a level only where it is held for at least `MIN_LEVEL_DWELL_S`; ramp steps and blips are transients and belong to no level), `profile_times` (the per-profile scan clock), `channel_levels` (the per-speed plots' one entry point: a scan-time channel's levels from the profile sequence, the `depositionSpeed` levels via `deposition_levels` — judged on the belt-speed log around the deposition moment), and `printing_mask` — the one definition of the profiles the per-speed statistics are built on (belt moving at the scan, `IDLE_SPEED`; mortar pump on at the deposition, `PUMP_OFF_FLOW`), and `filament_span` — the belt between each run's first and last filament laid while printing (the empty belt when a print stops before the pump is logged off is no print; used by the break features). `capture_ids` numbers the runs held in one list (from the `experiment` tag); `profile_advance_distances`, `_contiguous_runs(mask, group)` and `channel_levels` use it so that nothing measured along the profile sequence reaches from one run into the next. Imports only `profilePointsClass`. | Active |
 | `segmentShape.py` | `measure_segment_shape()` — per-segment shape features describing how a filament segment's cross-section evolves along the print path (startup bulge → body taper → abrupt rupture): `segmentBodyThinning`/`segmentBodyThinningStability` (fit over the ±band body plateau), `segmentCriticalArea` + `segmentCriticalWidth` + `segmentRuptureLength` (all read at the derivative-cliff **rupture start**, gated by `segmentRuptures`), `segmentHeadOvershoot`, and a per-profile `segmentSection` flag (1 body / 2 rupture / 3 overshoot-peak; start + shoulder NaN). Broadcast per segment like the run aggregates. Imports `profilePointsClass` + `profileProcessingAlgorithms` (run helpers + spacing). | Active |
 | `profileLoading.py` | `load_profiles()` / `save_profiles()` — read/write `profileData` to HDF5. `save_profiles` writes the processed cache as a **columnar table** (padded `[N,L]` points, `[N,2]` index pairs, `[N]` scalar columns, names) for fast bulk loading; `load_profiles` reads that, and reads raw acquisition files (`x`/`z` + `arrival_time`, rest ignored), but **rejects** an old per-group *processed* cache with a "reprocess" error. `read_file_attrs()` returns file-level attributes (e.g. `raw_start`/`raw_end`). For a raw **multi-sensor** capture, `load_profiles(..., source_ip=)` / `count_profiles(..., source_ip=)` select one sensor by its `source_ip` attribute (its profiles are interleaved with the other sensors'; `start`/`end` then index that sensor's own sequence); the default None reads every profile, as for a single-sensor capture, and a sensor with no profiles in the file raises. `load_profiles(..., scalars_only=True)` reads a processed cache without its point data (per-profile values only; empty `x` / `z`) — what the 2D plots need, and light enough to hold several runs. The run tags (`experiment`, `material`) are never written. | Active |
 | `plcData.py` | Load the machine PLC log (YT-Scope CSV) and join it to the profiles by timestamp. Owns the staging `PlcLog` dataclass, `load_plc_csv(path, offset_s)` (channels looked up **by column name**, so the log's column order and any additional columns don't matter; FILETIME→Unix, corrected by the clock offset passed in), `join_plc_to_profiles` (nearest-sample; drops profiles outside the mutual overlap), and `estimate_plc_offset_error` (finds how far an applied clock offset is off by aligning belt stop/start in the two streams — the profiles freeze while the belt stands still, the logged `rollerbandSpeed` is 0 — which has no transport delay; logged per run for information and available to estimate a day's offset, but the pipeline joins with the day's offset from the registry). The join also stores the moment of **deposition** and the machine state then — `depositionTime`, `depositionSpeed`, `depositionPumpFlow`, read `NOZZLE_TO_SENSOR_DISTANCE_M` (0.5 m) of belt travel before the scan via `deposition_sample_indices`. `PLC_COLUMNS` = the 10 raw CSV channels (drives parsing); `ALL_PLC_COLUMNS` = those + `DEPOSITION_COLUMNS` (`depositionSpeed`, `isSpeedTransition`, `depositionPumpFlow`) + `DERIVED_PLC_COLUMNS` (`pipePressureDifference`, `conveyorExtrusionVelocityDifference` — `profileData` properties computed from the raw channels, no cache slot) = the channel set the plots offer. `flowVelocity` (total pump flow / nozzle area) is a property too and feeds the velocity difference, but is not offered: the pump is only ever off or at 1.03 L/min, so it is 0 or 0.0546 m/s. Imports only `profilePointsClass`. | Active |
 | `profile3Dplotting.py` | `plottingClass` — PyVista 3D rendering; builds the print path (per-profile along-track advance from `rollerbandSpeed` × dt, via `profile_advance_distances`, imported from `profileProcessingAlgorithms`) & tilt angles and places each profile along it — a serpentine **snake** (default; straights of `PATH_STRAIGHT_LENGTH` joined by U-turns of `PATH_TURN_RADIUS`) or one straight **linear** strip (`path="linear"`). Points are batched into one actor per `plot()` call (filterable by `category=` floor/filament and `section=` segment phase, `SEGMENT_SECTIONS`). Owns `FEATURE_DISPLAY` (feature → unit factor + label), the heat-map's display map. The feature heat map (`plot_feature_heatmap`) takes one run or several: every run is prebuilt (`_HeatmapRun`), one is shown at a time and a run radio switches between them; each point stores only its profile's row number and the colours are filled from per-profile tables. | Active |
 | `compareGroups.py` | Groups the runs held in one profile list for the comparing 2D plots: `COMPARE_BY` ("material" / "run"), `compare_groups(profiles, by)` → one `Group` (label, colour, per-profile mask) per material — its runs pooled — or per run, `group_index`, `run_count`. Also fixes the colours, so a group looks the same in every plot: each material has a base colour and, in run mode, its runs are shades of it. Imports only `profilePointsClass` + matplotlib's colour maps. | Active |
 | `featureComparison.py` | `compare_features()` — matplotlib 2D comparison of per-profile features + PLC channels over time: a lone curve → its real units; several shown → an **"overlay y-axis" toggle** picks a shared real-unit axis when they share a unit (`shared_unit()`, incl. cross-family conversion like mL/min→L/min) else a robust normalised 0–1 overlay (percentile-clipped). Category-grouped, colour-matched `CheckButtons` panel to toggle/smooth curves. Owns the shared `_feature_values`/`_scale_range`/`_normalise`/`shared_unit` helpers. A list holding several runs shows one run at a time, picked with a **run radio** (each run on its own time axis; the 0–1 scales are fixed over all runs loaded). Imports `profilePointsClass` + `FEATURE_DISPLAY` + `group_by_category` + `compareGroups`. | Active |
-| `featurePlcTrends.py` | `plot_feature_plc_trends()` — matplotlib 2D feature-vs-PLC correlation plot, one `kind` per call: `"stepwise"` (discrete channel on x → box/violin per level) or `"continuous"` (hexbin density + trend, with **any subject on either axis** — a shared feature+channel pool feeds a single-select x-picker and multi-select y-panel, both category-grouped, so feature-vs-channel / channel-vs-channel / feature-vs-feature all work); Spearman r; several y → central trend lines on a shared real-unit axis (`shared_unit`) or normalised 0–1 per the **"overlay y-axis" toggle**. Live median/mean statistic radio, and (stepwise) a box/violin shape radio + channel radio (the belt speed is offered at the deposition, `depositionSpeed` — the default — and at the scan, `rollerbandSpeed`); constant channels force-shown; only printing profiles (`printing_mask`); fixed x-axis (stepwise). Segment/defect features are aggregated **per run** in the stepwise view (one point per segment/defect) with a >3-runs box rule and >0.5 m / cross-level exclusions; a **count strip** under the stepwise plot shows per level how many segments the drawn numbers rest on (`n=` per panel in the "panels" layout). Stepwise-only **break features** (`breakDensity` breaks / m, `breakFrequency`) are computed per ~1 m belt piece of each run's stretch on one level (`_cut_pieces`), one datapoint per piece. With several runs a **"compare by" radio** (material / run) draws one colour per group, one feature at a time: stepwise as group lines on one axes or as one box-plot panel per group (**"groups as" radio**), continuous as one trend line per group over the pooled density. Reuses `featureComparison`'s value/scale helpers, `FEATURE_DISPLAY`, `group_by_category`, `compareGroups`, and `profileProcessingAlgorithms._contiguous_runs`. | Active |
+| `featurePlcTrends.py` | `plot_feature_plc_trends()` — matplotlib 2D feature-vs-PLC correlation plot, one `kind` per call: `"stepwise"` (discrete channel on x → box/violin per level) or `"continuous"` (hexbin density + trend, with **any subject on either axis** — a shared feature+channel pool feeds a single-select x-picker and multi-select y-panel, both category-grouped, so feature-vs-channel / channel-vs-channel / feature-vs-feature all work); Spearman r; several y → central trend lines on a shared real-unit axis (`shared_unit`) or normalised 0–1 per the **"overlay y-axis" toggle**. Live median/mean statistic radio, and (stepwise) a box/violin shape radio + channel radio (the belt speed is offered at the deposition, `depositionSpeed` — the default — and at the scan, `rollerbandSpeed`); constant channels force-shown; only printing profiles (`printing_mask`); fixed x-axis (stepwise). Segment/defect features are aggregated **per run** in the stepwise view (one point per segment/defect) with a >3-runs box rule and >0.5 m / cross-level exclusions; a **count strip** under the stepwise plot shows per level how many segments the drawn numbers rest on (`n=` per panel in the "panels" layout). Stepwise-only **break features** (`breakDensity` breaks / m, `breakFrequency`) are computed per ~1 m belt piece of each run's stretch on one level (`_cut_pieces`), one datapoint per piece, plus a ◆ per level for the pooled value (all its breaks / all its belt or time — `_break_pooled`), drawn also where there are too few pieces for a box. With several runs a **"compare by" radio** (material / run) draws one colour per group, one feature at a time: stepwise as group lines on one axes or as one box-plot panel per group (**"groups as" radio**), continuous as one trend line per group over the pooled density. Reuses `featureComparison`'s value/scale helpers, `FEATURE_DISPLAY`, `group_by_category`, `compareGroups`, and `profileProcessingAlgorithms._contiguous_runs`. | Active |
 | `featureProportion.py` | `plot_feature_proportion()` — matplotlib **per-segment** proportionality scatter (one point per filament segment, run-collapsed like the stepwise run features). Each axis is a **product of up to two `feature ^ power` terms**, built live from four radio columns (x·term1/2, y·term1/2 + a power radio each), so you can test relations like `depositionSpeed · segmentCriticalWidth ∝ segmentCriticalArea²` (the default; the scan-time `rollerbandSpeed` is offered too). Two readouts: a through-origin fit `y = k·x` (k, R², Pearson r) and the log-log fitted exponent m (the measured power); a linear/log-log axes toggle. Per-segment scalars = nan-median over the segment's printing profiles (`printing_mask`; a broadcast feature = its constant); colour = per-segment `depositionSpeed`. With several runs a **"compare by" radio** colours the points by material or run instead and fits each group on its own (one line + one readout row per group). Reuses `featureComparison._feature_values`, `FEATURE_DISPLAY`, `compareGroups`, and `profileProcessingAlgorithms._contiguous_runs`/`_segment_mask`. | Active |
-| `featureRates.py` | `plot_feature_rates()` — matplotlib 2D bar plot of **pooled per-belt-speed rates**: one bar per speed level = a ratio of sums over ALL profiles/runs at that speed (no run-length / straddler filter), so sparse events + continuous filaments count (unlike the stepwise per-segment distribution). Each metric is a small `(_RateContext) → {speed: (value, n)}` function in the **`RATE_METRICS`** registry (add one to extend); ships `neckRate` (necks/m, pooled from the `segmentNeck` marker), `breakRate` (defect gaps/m; belt between each run's first and last filament only, `filament_span`), `ruptureFraction`. A left radio switches the metric; a second one (`SPEED_BASES`) the speed the profiles are grouped by — at the **deposition** (default) or at the **scan** (to compare). Lengths always come from the scan-time speed. With several runs a third radio (**"compare by"**: material / run) draws one bar per group side by side at every speed level. Imports only `profilePointsClass` + `profileProcessingAlgorithms` run helpers + `compareGroups`. | Active |
 | `profileRegistration.py` | Align overlapping profiles in x (ICP / `minimize`), detect left/right/centre profiles, join them into a combined profile. | Legacy (dormant) |
 | `datasetConfig.py` | **Run registry.** One frozen `Experiment` entry per run in `EXPERIMENTS` (raw file, PLC log, experiment day, water/clay ratio, VMA %, sensor to read, `use` flag, note), plus `PLC_OFFSET_S_BY_DAY` (how far the PLC clock runs ahead of the capture PC, one value per experiment day — the hand measurement of the day, checked against the data; how each value was arrived at is documented next to the table and in §4.1 "PLC clock offset") `ACTIVE` (the run the entry points use by default) and `ACTIVE_RUNS` (the runs the heat-map cell and the 2D analysis cells load together; empty = just `ACTIVE`). `get_experiment(key)` looks a run up; `processed_file` / `material` / `plc_offset_s` are derived properties. It holds only facts about the recording — every run is processed by the same code with the same constants. `RAW_FILE` / `PLC_FILE` / `PROCESSED_FILE` remain as fixed aliases of the May Exp1 run (`LEGACY_KEY`) for the side projects that address its profiles by index; they do **not** follow `ACTIVE`. | Active |
 | `profileProcessing.py` | **Entry point (process).** Hosts the `process_profiles()` pipeline (composes the algorithm functions in order) and the run script `main(key)`: look the run up in the `datasetConfig` registry → load raw HDF5 → process → join the PLC log by timestamp (trims to the overlap) → write that run's processed-HDF5 cache with provenance attributes. `python profileProcessing.py` processes `ACTIVE`; `python profileProcessing.py <key> ...` any registered run(s). Each run is joined with its day's PLC clock offset from the registry; its own automatic belt stop/start estimate is logged next to it for information only and never changes the result (a warning only when the two differ by more than 5 s — on the May day they are known to differ by about 2 s, see below). `python profileProcessing.py --estimate-offset <key> ...` only estimates the offset of the named runs from scratch and logs the median per day, for comparison with the registry; it writes nothing. Run once per run / when processing params change. | Active |
-| `dataAnalysis.py` | **Entry point (plot workbench).** Cell-based (`# %%`) file: each cell self-bootstraps from `dataAnalysisSetup` (`from dataAnalysisSetup import …` + `raw, processed = load()`) so any cell can be run first, then plots flexibly in 3D (PyVista, native window) — a togglable preprocessing overlay + the feature heat-map — plus the 2D feature-vs-time comparison and feature-vs-PLC correlation views. The 2D cells take `processed = load_runs()` — one or several runs as one list; with several, the stepwise, continuous, rates and proportionality plots compare them by material or by run and the feature-vs-time plot shows one at a time — and the heat-map cell builds from `iter_runs()` (one run at a time; several runs get a run switch). Only the 3D preprocessing cell and the tuning cell always take the single `ACTIVE` run. No processing on this path (uses the cache, not `process_profiles`). | Active |
+| `dataAnalysis.py` | **Entry point (plot workbench).** Cell-based (`# %%`) file: each cell self-bootstraps from `dataAnalysisSetup` (`from dataAnalysisSetup import …` + `raw, processed = load()`) so any cell can be run first, then plots flexibly in 3D (PyVista, native window) — a togglable preprocessing overlay + the feature heat-map — plus the 2D feature-vs-time comparison and feature-vs-PLC correlation views. The 2D cells take `processed = load_runs()` — one or several runs as one list; with several, the stepwise, continuous and proportionality plots compare them by material or by run and the feature-vs-time plot shows one at a time — and the heat-map cell builds from `iter_runs()` (one run at a time; several runs get a run switch). Only the 3D preprocessing cell and the tuning cell always take the single `ACTIVE` run. No processing on this path (uses the cache, not `process_profiles`). | Active |
 | `dataAnalysisSetup.py` | **Workbench setup for `dataAnalysis`.** Imports, display config (PyVista + matplotlib Qt backend), the tunable constants (`PROFILE_STEP` / feature lists), and a cached `load(key=None)` (one run's processed cache + raw reconstruction; the default run is `datasetConfig.ACTIVE`, re-read on every call so editing it switches runs without a kernel restart; `load("<key>")` loads any registered run; `load(force=True)` re-reads from disk). One run is held at a time. `load_runs(keys=None, points=False)` returns one or several runs as ONE tagged list for the 2D analysis cells (default `datasetConfig.ACTIVE_RUNS`, else the `ACTIVE` run; values only unless `points=True`; the runs of the latest call stay cached). `iter_runs(keys=None)` yields the same runs one at a time WITH their points, keeping nothing — for the heat map, which needs a run's points only while it builds that run's clouds. Importable so every cell can be run first. | Active |
-| `regressionCheck.py` | **Regression safety net for big changes** (see CLAUDE.md §15). `save` snapshots the May Exp1 processed cache plus the headless numbers behind the aggregating 2D plots (rates, stepwise feature-vs-PLC, proportionality); `compare` checks the current cache + plot numbers against that snapshot (additions allowed, changes reported). Baseline files live next to the cache in the git-ignored data folder. Imports the plot classes + `dataAnalysisSetup` constants; nothing imports it. | Tool (temporary) |
+| `regressionCheck.py` | **Regression safety net for big changes** (see CLAUDE.md §15). `save` snapshots the May Exp1 processed cache plus the headless numbers behind the aggregating 2D plots (stepwise feature-vs-PLC incl. the pooled break values, proportionality); `compare` checks the current cache + plot numbers against that snapshot (additions allowed, changes reported). Baseline files live next to the cache in the git-ignored data folder. Imports the plot classes + `dataAnalysisSetup` constants; nothing imports it. | Tool (temporary) |
 | `rawProfileViewer.py` | Standalone diagnostic viewer for a **raw** multi-sensor capture: stacks every profile into one 3D PyVista cloud spaced along the print axis by a hypothetical belt speed (discrete-step slider), placing each profile at its own timestamp (sensor clock when synced, else the common PC arrival clock for unsynced multi-sensor files) and colouring by sensor. Off the analysis pipeline; imports `numpy` + `pyvista` + `profileLoading`/`profilePointsClass`. | Tool (standalone) |
 | `rawProfileCheckCapture.py` | Capture QA: `summarize()` / `check_capture()` report per-sensor profile count, NTP time-sync, rate, and dropped frames — drops counted on each sensor's **own** clock (so PC arrival jitter can't fake them), and the GO/NOT-READY verdict is driven by the **sync** gate. Used both as a CLI on a saved file and by `rawProfileUdpCapturing`'s warm-up pre-check. Imports only `h5py` + `numpy`. | Tool (standalone) |
 | `printPathFromObj.py` | **Side project (experimental, opt-in) — NOT part of the pipeline; trying out an extra feature.** Reconstructs the print path of an arbitrary printed object from a Rhino swept-tube **OBJ mesh** (each `usemtl` group → ordered ring-centroids) and caches it to NPZ; visualises the path coloured by build height (layer-reveal slider) and an optional **cladding** that hangs real measured `profileData` cross-sections along it as ribs + a swept surface (style / colour / defect toggle buttons, reveal + bead-opacity sliders, red defect markers & pillars). Standalone `# %%` workbench; top-level imports only `numpy` + `pyvista` (lazily reads the processed cache via `profileLoading`/`datasetConfig` only to fetch sample profiles). OBJ + NPZ caches live in git-ignored `ColumnData/`. | Side project (experimental) |
@@ -82,24 +81,22 @@ Legacy modules still use `from <module> import *`; newer/edited code uses explic
    │    │                             ▲
    │    │                             ├── featurePlcTrends   matplotlib 2D feature-vs-PLC plot
    │    │                             │   (imports featureComparison helpers + FEATURE_DISPLAY + group_by_category)
-   │    │                             ├── featureProportion  matplotlib 2D per-segment proportionality scatter
-   │    │                             │   (imports featureComparison._feature_values + FEATURE_DISPLAY + run helpers)
-   │    │                             └── featureRates       matplotlib 2D per-speed pooled-rate bars (RATE_METRICS registry)
-   │    │                                 (imports run helpers only; pools the segmentNeck marker + speed + distances)
+   │    │                             └── featureProportion  matplotlib 2D per-segment proportionality scatter
+   │    │                                 (imports featureComparison._feature_values + FEATURE_DISPLAY + run helpers)
    │    └──────────── profileProcessingAlgorithms  processing fns + FLATNESS_RMS_THRESHOLD
    │                        ▲
    └── profileLoading ──────┘               HDF5 I/O (also imports FLATNESS_RMS_THRESHOLD)
 
  Entry points compose the above (both also import datasetConfig for the file paths):
    profileProcessing → profileLoading + profileProcessingAlgorithms + plcData                        (process)
-   dataAnalysis      → profileLoading + profile3Dplotting + plcData + featureComparison + featurePlcTrends + featureProportion + featureRates   (plot)
+   dataAnalysis      → profileLoading + profile3Dplotting + plcData + featureComparison + featurePlcTrends + featureProportion   (plot)
 
- (featurePlcTrends / featureProportion / featureRates also take printing_mask and channel_levels
+ (featurePlcTrends / featureProportion also take printing_mask and channel_levels
   from profileProcessingAlgorithms — the shared "printing" rule and speed-level definition)
  compareGroups             groups the runs in one list by material / run, with fixed colours — imports
-                           profilePointsClass (+ matplotlib colour maps); imported by the four feature* plots
+                           profilePointsClass (+ matplotlib colour maps); imported by the three feature* plots
  regressionCheck           TOOL (baseline check for big changes) — imports dataAnalysisSetup (feature lists) + datasetConfig +
-                           featurePlcTrends / featureProportion / featureRates (plot classes) + profileLoading
+                           featurePlcTrends / featureProportion (plot classes) + profileLoading
  profileRegistration       LEGACY / dormant — imports profilePointsClass (wildcard), off active path
  rawProfileUdpCapturing    standalone (off analysis path) — imports stdlib + numpy + h5py + rawProfileCheckCapture (QA util)
  rawProfileCheckCapture              standalone QA util — imports only h5py + numpy; used by the capture warm-up + as a CLI
@@ -235,30 +232,16 @@ the print path — a **startup** ramp → overshoot bulge, a **body** plateau (s
 measured on area / width (widthOuter) / height (heightP95): `segmentBody{Area,Width,Height}Thinning` (%/mm) +
 `segmentBody{Area,Width,Height}Steadiness` (-1..1)), `segmentCriticalArea` + `segmentRuptureLength` (rupture,
 at the derivative-cliff **rupture start**; NaN unless the segment ended thin per the `segmentRuptures` 0/1
-gate), `segmentHeadOvershoot` (startup), and the per-profile `segmentNeck` marker (**necking**, below). Only **discrete**
+gate), and `segmentHeadOvershoot` (startup). Only **discrete**
 segments are analysed — length in
 [`SEGMENT_SHAPE_MIN_LENGTH_MM` (50 mm), `MAX_SEGMENT_LENGTH_MM` (600 mm)]; shorter ones give a noisy taper,
 longer ones are continuous filaments (above). The **body** is the plateau where the smoothed area stays
 within a ±band of `bodyLevel` — from where the ramp settles in to where it leaves the band, held a few mm
 (`SEGMENT_BODY_RUPTURE_MARGIN_MM`) back from the cliff / segment end so the pre-rupture roll-off stays out of
-the fit, **and stopping at the first neck** if one occurs inside the plateau — and the taper is fit there, so
+the fit — and the taper is fit there, so
 the per-profile `segmentSection` flag (1 body / 2 rupture /
 3 overshoot-peak band; the start ramp + the body↔rupture shoulder are NaN) faithfully shows exactly what the
-features use. A **neck** (`_detect_necks`) is a local dip that thins then **recovers** (unlike the terminal
-rupture), detected by **local de-trend**: the smoothed signal is compared to a rolling-median local baseline
-(median over `NECK_LOCAL_BASELINE_MM`, 80 mm, of arc-length — the slow bulge/taper trend), and a neck is a dip
-of the AREA *below* that local baseline whose dip+recovery each exceed `NECK_AREA_PROMINENCE_FRAC` (30 %) of the
-**local** area baseline, confirmed by a coincident WIDTH residual dip ≥ `NECK_WIDTH_CONFIRM_FRAC` (10 %) of the
-local width baseline. Measuring against the local trend keeps every neck span local (onset/recovery = where the
-residual returns to baseline) and stops a slow bulge/taper from itself reading as a neck. The first neck ends
-the body (so a neck+recovery can't masquerade as taper — a plateau then left too short falls into the tiny-body
-sort-out). Each neck is written to the per-profile 0/1 **`segmentNeck`** marker (1 over the neck span) — the
-heat-map "where are the necks" view — on discrete *and* continuous filaments; no per-segment count is stored,
-because the useful summary is a **pooled per-rollerband-speed rate** (necks / m of filament), computed from the
-marker in **`featureRates`** (below), which — being distance-normalised and unfiltered — is the only view that
-surfaces the low-speed necking (it lives in the long continuous filaments the per-segment stepwise plot drops).
-(Trade-off of the local definition: a broad, gentle neck the baseline can follow is absorbed — a deliberate
-choice for robustness on long prints.) Weird segments are **sorted out**
+features use. Weird segments are **sorted out**
 of the shape analysis (their thinning features stay NaN, so
 they drop from the plots) with a visible reason in `segmentShapeStatus` (0 kept; 1 too short; 2 continuous
 filament; 3 degenerate; 4 tiny body — a too-short plateau that otherwise gives a wild taper; 5 high width
@@ -317,7 +300,7 @@ unchanged labels and the colour bar are not re-created — coming back to a run 
 view and ≈ 270 ms on the all-points view; the first look at a run's cloud takes ≈ 150 ms / 700 ms once.
 Measured on the seven W/C 1.375 runs at the workbench density (58 M points): built in 50 s; the clouds
 hold 2.6 GB; drawing adds about 0.05 GB per run on the filament view and about 0.3 GB per run looked at
-with an all-points feature (flags, `defectLength`, sort-out, phase, neck). `PROFILE_STEP` / `POINT_STEP`
+with an all-points feature (flags, `defectLength`, sort-out, phase). `PROFILE_STEP` / `POINT_STEP`
 in the cell thin all of it proportionally. Selectable features include the geometry measures (width /
 height / area, grouped and shown in mm / mm²), the filament-segment volume (`segmentVolume`, cm³; the
 per-profile `sliceVolume` slab is a backend-only field, shown in no plot), the run lengths (`segmentLength` /
@@ -339,16 +322,15 @@ discrete colormap instead of the gradient bar, and in its place an **upper-right
 appears (`_add_category_selector`) — one colour-matched toggle per category; unchecking one **greys those
 points out** (their codes are replaced by NaN when the colours are filled in),
 so you can isolate e.g. just the tiny-body segments, and the scale-mode group is ignored. `segmentSection`
-(phase) and `segmentNeck` (the 0/1 neck marker) keep the plain gradient rendering (viridis + colour bar), both
-coloured over **all** points so their bands show full-width. **Discrete features get labelled ticks** on that
+(phase) keeps the plain gradient rendering (viridis + colour bar), coloured over **all** points so its bands
+show full-width. **Discrete features get labelled ticks** on that
 colour bar instead of numeric ones (linear mode only; `_discrete_ticks`, per run): the 0/1 flags read
 "no" / "yes", `segmentSection` "head" / "body" / "rupture" (`_TICK_LABELS`); `rollerbandSpeed` /
 `depositionSpeed` are labelled at the shown run's plateau levels (`channel_levels`; the ramps between them stay
 unlabelled); the on/off or constant channels (pumps, mixing speed, `rollerbandHeight`) at the values that occur,
 when at most `_MAX_VALUE_TICKS`. Every other feature, and every feature in log / clip / rank mode, keeps the
 numeric ticks. The Segment category's **debug** row holds
-`segFlags` / `sortout` (`segmentShapeStatus`) / `phase` (`segmentSection`) / `neck` (`segmentNeck`, the necking
-view — its per-speed rate is a separate 2D plot, `featureRates`); `segmentRuptures` is not a
+`segFlags` / `sortout` (`segmentShapeStatus`) / `phase` (`segmentSection`); `segmentRuptures` is not a
 heat-map button (its per-segment gate is read off `segmentShapeStatus` code 6, "no rupture").
 
 For comparing features against each other (rather than one at a time in space),
@@ -395,23 +377,25 @@ bar each per level, in their line colours. The "panels" layout has no strip; eac
 `n=` above its levels instead. The **break features** (`BREAK_FEATURES`: `breakDensity` breaks / m,
 `breakFrequency` breaks / s) exist only here and are computed from the cache, no
 stored field: a break is a gap with filament on both sides inside one run (`_break_starts`, as
-`isContinuousZone` and `featureRates`' pooled `breakRate` count them); each run's stretch of printing profiles
+`isContinuousZone` counts them); each run's stretch of printing profiles
 (only between the run's first and last filament — `filament_span`: the empty belt when a print stops before the
 pump is logged off is no print, so neither breaks nor length)
 on one level of the x channel is cut into round(L / 1 m) equal belt pieces (`_cut_pieces`, `BREAK_PIECE_M`), and
 every piece is one datapoint — drawn like a segment feature (box from 4 pieces, counted as "belt pieces" in the
-strip). The pieces follow the selected channel (cut once per channel). Breaks / s use the time at the
+strip). A ◆ marks each level's **pooled** value — all its breaks over all its belt (or printing time),
+`_break_pooled` — at every level with a piece, so a run with fewer than 4 pieces per level (Exp3Good1 in
+"compare by run") still shows its rate; on May Exp1 it reproduces the pooled break rate of the earlier rates
+plot (identical at five speeds, within one break at 0.14 / 0.16 m/s). The pieces follow the selected channel (cut once per channel). Breaks / s use the time at the
 deposition speed. The stepwise **x-axis is fixed** to the channel's full level set. Only **printing** profiles are used
 (`profileProcessingAlgorithms.printing_mask`, see "Deposition speed" below) so trends reflect actual
 printing. A **level** is a value the channel is *held* at: the
-stepwise plot and `featureRates` both take each profile's level from
+stepwise plot takes each profile's level from
 `profileProcessingAlgorithms.channel_levels`, built on `plateau_levels`, which returns the channel's value
 only on a stretch lasting at least `MIN_LEVEL_DWELL_S` (5 s) and NaN on a transient. The 2026-09-30 runs end with a ~2 s ramp-down
 in 0.01 m/s steps plus short blips; without this every ramp step would be a "speed level" of a few
 profiles (22 levels instead of 6 on Exp1Good, one of them a 47 breaks/m bar). Profiles of a
 transient are left out of the per-level groups, the correlation and the per-level lengths; a segment or
-defect that touches a transient is dropped in the stepwise view like a run spanning two levels, and in
-`featureRates` an event is attributed to the level most of its on-level profiles sit on. The May run has
+defect that touches a transient is dropped in the stepwise view like a run spanning two levels. The May run has
 no transients (its shortest plateau is 35 s). It reuses `featureComparison`'s value/scale helpers,
 `FEATURE_DISPLAY`, and `group_by_category` (the shared category grouping). Two `dataAnalysis.py` cells
 (need a GUI backend, like `compare_features`).
@@ -476,11 +460,10 @@ sensor still sees material laid down at the previous speed. The plots offer `dep
 `isSpeedTransition` and `depositionPumpFlow` next to `rollerbandSpeed` (heat map: `depositionSpeed` shares
 the colour range of `rollerbandSpeed`, so one colour means one speed in both views).
 
-**The per-speed statistics group by the deposition speed.** `featureRates`, the stepwise
-`featurePlcTrends` and `featureProportion` attribute each profile to the speed its cross-section was laid
-down at; the scan-time speed stays selectable in each of them for comparison (a "belt speed at" radio in
-the rates plot, the `rollerbandSpeed` channel / subject in the other two). Three rules, shared by the three
-plots through `profileProcessingAlgorithms`:
+**The per-speed statistics group by the deposition speed.** The stepwise `featurePlcTrends` and
+`featureProportion` attribute each profile to the speed its cross-section was laid down at; the scan-time
+speed stays selectable in both for comparison (the `rollerbandSpeed` channel / subject). Three rules, shared
+by the plots through `profileProcessingAlgorithms`:
 
 - **Lengths and the spacing between profiles** keep using the scan-time speed (`profile_advance_distances`)
   — the belt speed while scanning is what separates two scans.
@@ -534,15 +517,15 @@ the three shared helpers respect it:
 
 - `profile_advance_distances` — the first profile of each further run gets no advance (the minutes
   between two runs are not belt travel), so lengths and rates add up;
-- `_contiguous_runs(mask, group)` — a segment, gap or neck ends where its run ends (the gap closing one
+- `_contiguous_runs(mask, group)` — a segment or gap ends where its run ends (the gap closing one
   run and the gap opening the next are two breaks, not one);
 - `channel_levels` — speed levels are found run by run, so a plateau never continues into the next run.
 
 `load_runs` loads the caches with `load_profiles(..., scalars_only=True)`: the per-profile values
 without the cross-section points, which is all the 2D plots read. Measured on the seven W/C 1.375 runs
 (214,766 profiles): 8.5 s and about 0.6 GB; with the points it would be roughly 3 GB (measured on one
-run, Exp1Good: 77 MB against 338 MB). `points=True` loads them when needed. Checked on Exp1Ok + Exp1Good: every count behind the rates, stepwise and
-proportionality plots (492 numbers) equals the sum of the two single runs, and a values-only, tagged
+run, Exp1Good: 77 MB against 338 MB). `points=True` loads them when needed. Checked on Exp1Ok + Exp1Good: every count behind the stepwise and
+proportionality plots (and the rates plot of the time; 492 numbers) equals the sum of the two single runs, and a values-only, tagged
 load of one run gives exactly the plot numbers of the full load. The heat map shows the same runs one at
 a time (see "Several runs" in the heat-map description above); the 3D preprocessing cell still takes
 one run (`load()`).
@@ -559,13 +542,11 @@ loaded runs are the same mix — draws exactly the single-run view, with everyth
 then means the group, one feature is shown at a time (in the feature-vs-PLC plot, ticking another
 feature replaces the current one).
 
-- **`featureRates`** — one bar per group side by side at every speed level (a level a group never ran
-  has no bar); each bar is labelled with its value and n. One `_RateContext` per group, so each group's
-  rates are exactly what that material / run gives on its own.
 - **`featurePlcTrends`, stepwise** — a **"groups as" radio**: *overlay* draws, per group, a line through
   its central value at each level with its band (median + 25–75 %, or mean ± std); *panels* draws one
   box/violin panel per group, as the single view does, on a shared y-axis (zooming one zooms all).
-  Segment / defect features stay per run of filament: a level needs more than three in the group.
+  Segment / defect features stay per run of filament: a level needs more than three in the group. A break
+  feature also marks each group's pooled value (◆ in the group colour) at every level it has a piece.
 - **`featurePlcTrends`, continuous** — the pooled density in grey, and per group the trend (central value
   per quantile bin) with its band. Each group's legend entry carries its own Spearman r.
 - **`featureProportion`** — the segments coloured by group instead of by speed, a fit line per group
@@ -658,8 +639,7 @@ reads instead of ~N tiny per-group reads (measured **~142 s → ~5 s** on the 90
   segment, NaN off a rupture /
   on a too-short segment or a continuous filament — `segmentCriticalArea` is the cross-section at the rupture start) plus
   `segmentSection` (per-profile phase flag
-  1/2/3 = body/rupture/overshoot-peak, NaN elsewhere; a heat-map debug view), `segmentNeck` (per-profile 0/1 neck
-  marker), `segmentShapeStatus` (per-segment
+  1/2/3 = body/rupture/overshoot-peak, NaN elsewhere; a heat-map debug view), `segmentShapeStatus` (per-segment
   shape-analysis sort-out reason 0-6: 0 kept / 1 too short / 2 continuous / 3 degenerate / 4 tiny body /
   5 high width change / 6 didn't rupture; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
   (cleaned "part of a real filament segment", from `clean_flat_runs`), `isLongSegment` (an `isSegment`

@@ -3,12 +3,18 @@
 Synthetic profiles only — no data folder, sensor or display needed.
 """
 import h5py
-import numpy as np
+import matplotlib
 
-from featureRates import RATE_METRICS, _RateContext
-from profileLoading import load_profiles, save_profiles
-from profilePointsClass import profileData
-from profileProcessingAlgorithms import (
+matplotlib.use("Agg")  # the stepwise plot draws off-screen
+
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+from featurePlcTrends import FeaturePlcPlot  # noqa: E402
+from profileLoading import load_profiles, save_profiles  # noqa: E402
+from profilePointsClass import profileData  # noqa: E402
+from profileProcessingAlgorithms import (  # noqa: E402
     _contiguous_runs, capture_ids, channel_levels, profile_advance_distances,
 )
 
@@ -75,18 +81,20 @@ def test_a_speed_plateau_does_not_continue_into_the_next_run() -> None:
     assert np.array_equal(pooled, separate, equal_nan=True)
 
 
-def test_pooled_rates_count_what_the_single_runs_count() -> None:
+def test_pooled_breaks_count_what_the_single_runs_count() -> None:
     # both runs hold 0.1 m/s for 20 s with one break each; A ends in an empty gap and B starts with one — no
     # print, so neither a break nor belt length (`filament_span`), and the two never join into one gap
     a = _run("A", 0.0, [(0.1, 20.0)], [True] * 800 + [False] * 200 + [True] * 800 + [False] * 200)
     b = _run("B", 3600.0, [(0.1, 20.0)], [False] * 200 + [True] * 900 + [False] * 100 + [True] * 800)
-    contexts = {name: _RateContext(run, "rollerbandSpeed") for name, run in (("a", a), ("b", b), ("ab", a + b))}
-    _, _, break_rate = RATE_METRICS["breakRate"]
-    counts = {name: break_rate(ctx)[0.1][1] for name, ctx in contexts.items()}
-    assert (counts["a"], counts["b"], counts["ab"]) == (1, 1, 2)
-    lengths = {name: ctx.length_m()[0.1] for name, ctx in contexts.items()}
-    assert abs(lengths["ab"] - (lengths["a"] + lengths["b"])) < 1e-9
-    assert abs(lengths["ab"] - 3.6) < 0.01                         # 2 x 18 s of print at 0.1 m/s
+    pooled = {}
+    for name, run in (("a", a), ("b", b), ("ab", a + b)):
+        plot = FeaturePlcPlot(run, kind="stepwise", features=("breakDensity",), channels=("rollerbandSpeed",),
+                              initial_feature="breakDensity")
+        pooled[name] = plot._break_pooled("breakDensity", "rollerbandSpeed")[0.1]
+    plt.close("all")
+    assert (pooled["a"][1], pooled["b"][1], pooled["ab"][1]) == (1, 1, 2)
+    assert pooled["ab"][0] == pytest.approx(2 / 3.6, rel=0.01)    # 2 x 18 s of print at 0.1 m/s
+    assert pooled["a"][0] == pytest.approx(pooled["ab"][0], rel=0.01)
 
 
 def test_the_empty_belt_before_and_after_the_print_is_no_print() -> None:

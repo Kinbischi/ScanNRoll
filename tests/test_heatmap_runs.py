@@ -40,14 +40,14 @@ def test_every_run_is_laid_out_from_the_origin() -> None:
 
 def test_shared_colour_range_is_the_union_of_the_runs_ranges() -> None:
     run_a = {"area": {"linear": [1.0, 250.0], "log": [1.0, 250.0], "clip": [20.0, 240.0], "rank": [0.0, 1.0]},
-             "neck": {"linear": [0.0, 1.0], "log": None, "clip": [0.0, 1.0], "rank": [0.0, 1.0]}}
+             "flag": {"linear": [0.0, 1.0], "log": None, "clip": [0.0, 1.0], "rank": [0.0, 1.0]}}
     run_b = {"area": {"linear": [3.0, 900.0], "log": [3.0, 900.0], "clip": [15.0, 300.0], "rank": [0.0, 1.0]},
-             "neck": {"linear": None, "log": None, "clip": None, "rank": [0.0, 1.0]}}
+             "flag": {"linear": None, "log": None, "clip": None, "rank": [0.0, 1.0]}}
     shared = _shared_clim([run_a, run_b])
     assert shared["area"]["linear"] == [1.0, 900.0] and shared["area"]["clip"] == [15.0, 300.0]
     assert shared["area"]["rank"] == [0.0, 1.0]
-    assert shared["neck"]["linear"] == [0.0, 1.0]      # run B has no range of its own: run A's stands
-    assert shared["neck"]["log"] is None               # no run has one
+    assert shared["flag"]["linear"] == [0.0, 1.0]      # run B has no range of its own: run A's stands
+    assert shared["flag"]["log"] is None               # no run has one
     assert _shared_clim([run_a]) == run_a              # one run: its own ranges, unchanged
 
 

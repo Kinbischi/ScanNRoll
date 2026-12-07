@@ -93,6 +93,28 @@ This project does not yet use formal version numbers; changes accumulate under
   May Exp1 results had not moved unintentionally. Its limits (one run, three plots) are in TODO.md.
 - **Feature-vs-PLC panels: a zoom on one panel now applies to all panels in both directions**
   (`featurePlcTrends.py`; the y-range was already linked, the speed axis was not).
+- **Stepwise plot: the break features mark each level's pooled value (◆)** — all breaks of the level's belt
+  pieces over all their belt (`breakDensity`) or printing time (`breakFrequency`), `_break_pooled`. Drawn at
+  every level with a piece, also where there are too few pieces for a box, so a run with ≤ 3 pieces per level
+  (Exp3Good1 in "compare by run") now shows its rate. In the single view as a crimson ◆, in the compare views in
+  the group colour, in the multi-feature overlay in the line colour. It takes over the pooled `breakRate` of the
+  removed rates plot: on May Exp1 identical at five speeds, one break more / less at 0.14 / 0.16 m/s (a gap at a
+  level border counts where it starts, not by its median speed). `regressionCheck` records the pooled values.
+
+### Removed
+- **Necking removed completely** (`segmentShape.py`: the neck detector `_detect_necks` / `_neck_marker` /
+  `_run_neck_info` and the `NECK_*` constants; the stored per-profile `segmentNeck` marker; the heat-map `neck`
+  button; the rates plot's `neckRate`). It did not work reliably. The last commit containing it is `5adf739`.
+  It also ended a segment's body at the first neck, so the shape features change with the next reprocess for
+  the segments that had one — counted on the ten runs: 26 of 1,047 shape-analysed segments; September 11 (all
+  stay kept, only their thinning values move), May 15 (mostly in the small Exp2 / Exp3 runs). Kept segments
+  991 → 988 (the three are now caught by the "high width change" sort-out); the 13 segments kept both ways move
+  by a median 0.22 %/mm in area thinning, towards more thinning.
+- **The per-speed rates plot (`featureRates.py`, its `dataAnalysis` cell) removed.** Its metrics: `neckRate`
+  (gone with necking), `breakRate` (now the pooled ◆ of `breakDensity` in the stepwise plot) and
+  `ruptureFraction` (the share of 50–600 mm segments per speed that end thin; dropped — the per-segment gate
+  `segmentRuptures` stays). Its tests moved to the stepwise plot: pooling across runs, break pieces only on held
+  speeds, levels by the deposition speed, per-run vs per-material counts.
 
 ### Added
 - **"Compare by: material / run" in the 2D plots — seventh code step of the multi-material extension

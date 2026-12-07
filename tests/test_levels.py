@@ -1,9 +1,14 @@
 """Speed levels: a stepwise channel's value counts as a level only where it is held (synthetic data)."""
-import numpy as np
+import matplotlib
 
-from featureRates import _RateContext
-from profilePointsClass import profileData
-from profileProcessingAlgorithms import MIN_LEVEL_DWELL_S, plateau_levels
+matplotlib.use("Agg")  # the stepwise plot draws off-screen
+
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+from featurePlcTrends import FeaturePlcPlot  # noqa: E402
+from profilePointsClass import profileData  # noqa: E402
+from profileProcessingAlgorithms import MIN_LEVEL_DWELL_S, plateau_levels  # noqa: E402
 
 RATE_HZ = 100.0
 
@@ -55,17 +60,18 @@ def test_values_are_grouped_after_rounding() -> None:
     assert np.unique(plateau_levels(speed, np.arange(1000) / RATE_HZ)).tolist() == [0.1]
 
 
-def test_rates_plot_sees_only_the_held_speeds() -> None:
+def test_break_pieces_lie_only_on_the_held_speeds() -> None:
     speed, t = _speed_series()
     profiles = []
     for i, (v, ti) in enumerate(zip(speed, t)):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
         p.rollerbandSpeed, p.sensorTime, p.isSegment = float(v), float(ti), True
         profiles.append(p)
-    ctx = _RateContext(profiles, "rollerbandSpeed")  # grouped by the speed at scan time
-    assert ctx.levels == [0.1, 0.2]  # no ramp steps, no idle
-    lengths = ctx.length_m()
-    assert abs(lengths[0.1] - 2.0) < 0.01 and abs(lengths[0.2] - 4.0) < 0.01  # 20 s at 0.1 and at 0.2 m/s
-    assert ctx.run_level(np.arange(100, 200)) == 0.1
-    assert ctx.run_level(np.arange(4000, 4190)) is None   # a run entirely on the ramp has no level
-    assert ctx.run_level(np.arange(1900, 2100)) is None   # split evenly between two levels
+    plot = FeaturePlcPlot(profiles, kind="stepwise", features=("breakDensity",), channels=("rollerbandSpeed",),
+                          initial_feature="breakDensity")
+    plt.close("all")
+    pieces = plot._break_pieces("rollerbandSpeed")
+    assert sorted({lv for lv, _, _ in pieces}) == [0.1, 0.2]  # no ramp steps, no idle
+    metres = {lv: sum(float(plot._full_dist_m[idx].sum()) for level, idx, _ in pieces if level == lv)
+              for lv in (0.1, 0.2)}
+    assert abs(metres[0.1] - 2.0) < 0.01 and abs(metres[0.2] - 4.0) < 0.01  # 20 s at 0.1 and at 0.2 m/s

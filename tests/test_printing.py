@@ -4,10 +4,9 @@ Synthetic PLC logs + profiles only — no data folder, sensor or display needed.
 """
 import numpy as np
 
-from featureRates import _RateContext
 from plcData import PLC_COLUMNS, PlcLog, join_plc_to_profiles
 from profilePointsClass import profileData
-from profileProcessingAlgorithms import DEPOSITION_SPEED, deposition_levels, printing_mask
+from profileProcessingAlgorithms import deposition_levels, printing_mask
 
 PLC_DT = 0.02    # PLC sample interval (s)
 SCAN_DT = 0.01   # profile interval (s)
@@ -75,18 +74,17 @@ def test_profiles_without_a_deposition_reading_have_no_deposition_level() -> Non
     assert np.all(np.isnan(levels[unknown])) and np.all(levels[~unknown] == 0.1)
 
 
-def test_rates_group_by_the_speed_at_deposition_and_leave_out_the_pump_off_tail() -> None:
+def test_levels_go_by_the_speed_at_deposition_and_the_pump_off_tail_is_no_print() -> None:
     # 0.1 m/s until 40 s, then 0.2 m/s; pump off from 70 s; belt runs on until 100 s
     profiles = _run(lambda t: 0.1 if t < 40.0 else 0.2, 100.0, pump_of_time=lambda t: 1.03 if t < 70.0 else 0.0)
     times = np.array([p.arrivalTime for p in profiles])
-    by_deposition = _RateContext(profiles, DEPOSITION_SPEED)
-    by_scan = _RateContext(profiles, "rollerbandSpeed")
-    assert by_deposition.levels == [0.1, 0.2] and by_scan.levels == [0.1, 0.2]
+    level, printing = deposition_levels(profiles), printing_mask(profiles)
     # the 2.5 s after the speed step (0.5 m at 0.2 m/s) still show bead laid down at 0.1 m/s
     after_step = (times > 40.1) & (times < 42.4)
-    assert np.all(by_deposition.level[after_step] == 0.1) and np.all(by_scan.level[after_step] == 0.2)
-    # bead laid down after pump-off (70 s) reaches the sensor 2.5 s later: no level on either basis
+    assert np.all(level[after_step] == 0.1)
+    assert all(p.rollerbandSpeed == 0.2 for p, after in zip(profiles, after_step) if after)  # scanned at 0.2
+    # bead laid down after pump-off (70 s) reaches the sensor 2.5 s later: no print
     tail = times > 72.6
-    assert np.all(np.isnan(by_deposition.level[tail])) and np.all(np.isnan(by_scan.level[tail]))
+    assert not printing[tail].any()
     still_printed = (times > 70.1) & (times < 72.4)   # scanned after pump-off, but laid down before it
-    assert np.all(by_deposition.level[still_printed] == 0.2)
+    assert printing[still_printed].all() and np.all(level[still_printed] == 0.2)

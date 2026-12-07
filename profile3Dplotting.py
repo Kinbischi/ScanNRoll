@@ -62,7 +62,6 @@ FEATURE_DISPLAY = {
     "segmentRuptureLength":     ("segmentRuptureLength", 1.0, "mm"),
     "segmentHeadOvershoot":     ("segmentHeadOvershoot", 1.0, "%"),
     "segmentRuptures":          ("segmentRuptures", 1.0, ""),
-    "segmentNeck":              ("segmentNeck", 1.0, ""),       # per-profile neck marker (0/1); debug view (per-speed necks/m rate lives in featureRates)
     "segmentSection":           ("segmentSection", 1.0, ""),   # per-profile phase code (1/2/3); debug view
     "segmentShapeStatus":       ("segmentShapeStatus", 1.0, ""),  # per-segment sort-out reason (0-6); debug view
     # Per-profile 0/1 segmentation flags (share one 0-1 colour group; 1 = filament/segment = high colour):
@@ -128,7 +127,7 @@ _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 # when there are at most _MAX_VALUE_TICKS of them — otherwise the bar keeps its numeric ticks.
 _TICK_LABELS: dict[str, dict[float, str]] = {
     **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isLongSegment",
-                                                  "isContinuousZone", "segmentNeck", "isSpeedTransition")},
+                                                  "isContinuousZone", "isSpeedTransition")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
 }
 _TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed"})
@@ -152,10 +151,10 @@ _VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now 
 # Heat-map point set per feature: the unified heat-map prebuilds one cloud per distinct point set and
 # swaps the visible one when the active feature changes. These features live on floor/gap profiles (no
 # filament points) so they are coloured over ALL points; every other feature colours the filament points.
-# `segmentSection` (the startup/body/rupture phase code) and `segmentNeck` (the neck marker) are coloured over
-# ALL points too, so each segment's phase / neck bands show full-width in the print context (off-segment = NaN).
+# `segmentSection` (the startup/body/rupture phase code) is coloured over ALL points too, so each segment's
+# phase bands show full-width in the print context (off-segment = NaN).
 _ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isLongSegment", "isContinuousZone", "defectLength",
-                                 "segmentSection", "segmentNeck", "segmentShapeStatus",
+                                 "segmentSection", "segmentShapeStatus",
                                  "isSpeedTransition"})  # 0/1 flag: also marks the gaps between segments
 
 
@@ -229,7 +228,7 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentRuptures",  # rupture phase
                  "isNotFlat", "isSegment", "isLongSegment", "isContinuousZone",  # seg flags -> segFlags parent
-                 "segmentShapeStatus", "segmentSection", "segmentNeck")),             # debug: sortout / phase / neck marker
+                 "segmentShapeStatus", "segmentSection")),                            # debug: sortout / phase
     ("PLC", ALL_PLC_COLUMNS),
 )
 
@@ -249,7 +248,6 @@ FEATURE_UI: dict[str, tuple[str, str]] = {
     "segFlags":                 ("debug", "segFlags"),    # parent token -> expands to notFlat/isSeg/longSeg
     "segmentShapeStatus":       ("debug", "sortout"),     # per-segment sort-out reason (0-6)
     "segmentSection":           ("debug", "phase"),       # per-profile phase code (1/2/3)
-    "segmentNeck":              ("debug", "neck"),         # per-profile neck marker (0/1)
 }
 # PLC channels are packed a few per row with short labels so the (many) channels don't overflow the panel.
 _PLC_LABEL: dict[str, str] = {

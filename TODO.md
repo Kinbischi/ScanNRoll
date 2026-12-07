@@ -53,11 +53,17 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       is slightly too narrow for labels with wide letters (`mixSpeed` touches its neighbour). The run
       labels use 13 px; the feature rows were left as they are.
 - [ ] **Show the continuous zone per speed** (`isContinuousZone`, 2026-12). Decided to wait: options are a
-      shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a rate
-      metric "continuous share of the printed length" in `featureRates`.
+      shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a per-speed
+      value "continuous share of the printed length" (e.g. drawn like the pooled ◆ of the break features).
 - [ ] **Keep or drop `breakFrequency`** (stepwise break feature, 2026-12): added next to `breakDensity` as
       "probably temporary" (`breakSpacing` was dropped 2026-12-04). To drop it: `BREAK_FEATURES`, `_cut_pieces`,
       `PLC_FEATURES`, `FEATURE_DISPLAY`, `SELECTOR_CATEGORIES`, `tests/test_break_features.py`, the docs.
+- [ ] **Break features: the last piece of each run counts too few breaks** (2026-12-04, decision open). Pieces
+      between speed changes are unbiased, but a run's last piece ends exactly at a filament end (`filament_span`),
+      so its final gap is missing: about 0.5–0.75 break too few, ≈ −0.5/m in a 1 m piece (6–9 % at 8/m; inside
+      the ±1.4/m noise of one piece). The first piece starts at a filament start: about −0.25 break. In the pooled
+      value (◆) it is at most one break per run at its last speed (≈ 1–2 % at 0.22 m/s). Suggested fix: leave
+      each run's last piece out of the break features (`_cut_pieces` in `featurePlcTrends`).
 - [ ] **The heat-map window lags / sticks when dragged between monitors with different scaling** (here:
       laptop 125 %, external 4K 150 %; Intel + NVIDIA graphics). Measured off-screen, one resize of the window
       costs ≈ 50–80 ms (the corner-annotation feature title refits its font: ≈ 15–40 ms of that; the
@@ -110,8 +116,8 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       are 13–14 mm high against the 2.5 mm filament threshold; the filament sits 4 mm off the scan centre,
       well inside the positional prior). The sensor geometry equals May's (566 points, 120 µm spacing,
       67 mm scan width), so the rules counted in POINTS mean the same; the scan rate is 164–166 Hz against
-      226 Hz in May, so the rules counted in PROFILES (`SEGMENT_SHAPE_SMOOTH` = 7, `NECK_WIDTH_TOL` = 6,
-      `PEAK_MARK_HALFWIDTH` / `NECK_MARK_HALFWIDTH` = 5) reach 1.37× further in mm at the same belt speed.
+      226 Hz in May, so the rules counted in PROFILES (`SEGMENT_SHAPE_SMOOTH` = 7,
+      `PEAK_MARK_HALFWIDTH` = 5) reach 1.37× further in mm at the same belt speed.
       Things that differ from May and may deserve a per-material look later:
       - *Residue between segments stays floor.* A thin trail (1–2 mm high) is left on the paper between
         segments; it is below the 2.5 mm seed threshold, so those profiles count as flat / defect. Share of
