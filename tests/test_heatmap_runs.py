@@ -51,6 +51,12 @@ def test_shared_colour_range_is_the_union_of_the_runs_ranges() -> None:
     assert shared["flag"]["linear"] == [0.0, 1.0]      # run B has no range of its own: run A's stands
     assert shared["flag"]["log"] is None               # no run has one
     assert _shared_clim([run_a]) == run_a              # one run: its own ranges, unchanged
+    # a run where the feature is constant adds just its value; only a union still a single value is widened
+    constant = {"speed": {"linear": [0.06, 0.06], "log": [0.06, 0.06], "clip": [0.06, 0.06], "rank": [0.0, 1.0]}}
+    sweep = {"speed": {"linear": [0.10, 0.22], "log": [0.10, 0.22], "clip": [0.10, 0.22], "rank": [0.0, 1.0]}}
+    assert _shared_clim([constant, sweep])["speed"]["linear"] == [0.06, 0.22]
+    alone = _shared_clim([constant])["speed"]
+    assert alone["linear"] == alone["clip"] == [0.06, 1.06] and alone["log"] == [0.06, 0.6]
 
 
 def test_rank_over_the_drawn_profiles_equals_rank_over_their_points() -> None:

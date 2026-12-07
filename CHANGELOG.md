@@ -110,6 +110,11 @@ This project does not yet use formal version numbers; changes accumulate under
   x channel**: its levels are the belt-speed levels divided by the extrusion speed, rounded to 0.01
   (`channel_levels`, `DRAW_RATIO_DECIMALS`), so ramps stay out as for the belt speed; the heat map labels them on
   the colour bar.
+- **Heat map: a run where a feature is constant no longer stretches the colour range shared with other runs**
+  (`profile3Dplotting._shared_clim` / `_widen`). A constant run's range used to be widened by +1 before the union
+  (so May Exp2's constant 0.06 m/s belt speed at deposition turned the shared range into 0.06–1.06 m/s and every
+  other run's speeds into one colour); now it adds just its value, and only a union that is still a single value
+  is widened. Was hidden before because the scan-time belt speed of May Exp2 was not constant.
 - **PLC channels grouped by what they describe** (`plcData.PLC_GROUPS`: speed / flow / press / head / belt).
   `ALL_PLC_COLUMNS` follows that order in every plot; the heat map gives each group a labelled row (or two).
 - **Every PLC channel is now the machine state at deposition** (`plcData.join_plc_to_profiles`; all ten runs

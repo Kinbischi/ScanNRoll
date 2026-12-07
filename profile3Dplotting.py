@@ -677,7 +677,7 @@ class plottingClass:
         cloud[_VALUE_ARRAY] = run.values[features[0]][np.asarray(cloud[_INDEX_ARRAY])]
         run.filled[pointset] = (features[0], "value")
         actor = self.plotter.add_points(
-            cloud, scalars=_VALUE_ARRAY, cmap=cmap, clim=scale_clim[features[0]]["linear"],
+            cloud, scalars=_VALUE_ARRAY, cmap=cmap, clim=_widen(scale_clim[features[0]]["linear"], "linear"),
             nan_color="lightgray", point_size=point_size, render_points_as_spheres=False,
             show_scalar_bar=False,  # one shared bar is managed centrally in _apply_scale
         )
@@ -1333,16 +1333,28 @@ def _path_and_rotations(profiles: list[profileData], straight_length: float) -> 
 def _shared_clim(run_clims: list[dict]) -> dict:
     """Colour ranges shared by several runs, so a colour means the same value in each: per feature and scale
     mode the union of the runs' own ranges (lowest low to highest high); None where no run has a range.
-    With one run this is that run's ranges."""
+    With one run this is that run's ranges. A run where the feature is constant adds just that value; only a
+    union that is still a single value is widened (`_widen`), so the colour map is not singular."""
     shared: dict = {}
     for feature in {f for clim in run_clims for f in clim}:
         shared[feature] = {}
         for mode in _SCALE_MODES:
             ranges = [clim[feature][mode] for clim in run_clims
                       if feature in clim and clim[feature][mode] is not None]
-            shared[feature][mode] = ([min(r[0] for r in ranges), max(r[1] for r in ranges)]
+            shared[feature][mode] = (_widen([min(r[0] for r in ranges), max(r[1] for r in ranges)], mode)
                                      if ranges else None)
     return shared
+
+
+def _widen(clim: "list[float] | None", mode: str) -> "list[float] | None":
+    """A colour range made usable: a single value (low == high) is widened — by 1 on a linear / clip scale, by
+    a factor of 10 on a log scale — so the colour map is not singular. Any other range (and None) unchanged.
+    Done once, on the range actually drawn: a run's own range stays raw so a constant run does not stretch
+    the range shared with other runs (e.g. May Exp2's constant 0.06 m/s would add 0.06-1.06 m/s)."""
+    if clim is None or clim[0] < clim[1]:
+        return clim
+    low = clim[0]
+    return [low, low * 10.0] if mode == "log" else [low, low + 1.0]
 
 
 def _discrete_ticks(profiles: list[profileData], values: dict, features: "tuple[str, ...] | list[str]"
@@ -1400,28 +1412,24 @@ def _union_bounds(bounds: list) -> tuple:
 
 
 def _finite_clim(values: np.ndarray) -> "list[float] | None":
-    """[min, max] over the finite entries of `values`, or None if none are finite.
-
-    A degenerate (min == max) range is widened by 1 so the colormap is not singular.
-    """
+    """[min, max] over the finite entries of `values`, or None if none are finite. Raw: a constant gives
+    [v, v] (widened only where it is drawn, `_widen`)."""
     finite = values[np.isfinite(values)]
     if finite.size == 0:
         return None
-    lo, hi = float(finite.min()), float(finite.max())
-    return [lo, hi + 1.0] if lo == hi else [lo, hi]
+    return [float(finite.min()), float(finite.max())]
 
 def _positive_clim(values: np.ndarray) -> "list[float] | None":
     """[smallest positive, max] over the finite entries — the range for a log10 colour scale.
 
-    Returns None if no finite value is > 0 (the caller then falls back to a linear scale). A
-    degenerate (min == max) range is widened multiplicatively so the log colormap is not singular.
+    Returns None if no finite value is > 0 (the caller then falls back to a linear scale). Raw: a single
+    positive value gives [v, v] (widened only where it is drawn, `_widen`).
     """
     finite = values[np.isfinite(values)]
     positive = finite[finite > 0.0]
     if positive.size == 0:
         return None
-    lo, hi = float(positive.min()), float(finite.max())
-    return [lo, lo * 10.0] if hi <= lo else [lo, hi]
+    return [float(positive.min()), float(finite.max())]
 
 def _percentile_clim(values: np.ndarray, pct: tuple[float, float]) -> "list[float] | None":
     """[low, high] percentile range (outliers clip to the ends), over the DISTINCT finite values.
@@ -1429,13 +1437,13 @@ def _percentile_clim(values: np.ndarray, pct: tuple[float, float]) -> "list[floa
     Same robust idea as `featureComparison._scale_range`, but percentiles are taken over the distinct
     values, so each per-profile value (≈ each filament segment) counts once regardless of how many
     points hold it — otherwise one big but long segment (many points) could not be clipped out. None
-    if nothing is finite; a degenerate range is widened by 1 (as in `_finite_clim`).
+    if nothing is finite; raw like `_finite_clim` (a single value is widened only where it is drawn, `_widen`).
     """
     finite = np.unique(values[np.isfinite(values)])  # unique -> per-segment weighting, size-unbiased
     if finite.size == 0:
         return None
     lo, hi = (float(v) for v in np.percentile(finite, pct))
-    return [lo, hi + 1.0] if lo == hi else [lo, hi]
+    return [lo, hi]
 
 def _rank01(values: np.ndarray) -> np.ndarray:
     """Dense rank of each finite value mapped to [0, 1]; NaN entries stay NaN.

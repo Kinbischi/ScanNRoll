@@ -293,7 +293,8 @@ points the per-point-set state (`_clouds`, `_mappers`, `_actors`, `_gradient_lut
 re-applies the active feature, so the feature, the scale mode, greyed-out categories and the camera stay.
 A second title line names the run shown and its material. **A colour means the same value in every run:**
 each feature's colour range is the union of the runs' own ranges (`_shared_clim`; lowest low to highest
-high, per scale mode), and the runs' clouds of a point set share one lookup table, so the colour bar stays
+high, per scale mode; a run where the feature is constant adds just that value — only a union that is still
+one value is widened, `_widen`), and the runs' clouds of a point set share one lookup table, so the colour bar stays
 valid across a switch; rank mode ranks within the run shown. The camera frames the largest run, so no run
 is cut off. A cloud that already holds the requested colours is not refilled (`_HeatmapRun.filled`), and
 unchanged labels and the colour bar are not re-created — coming back to a run takes ≈ 80 ms on the filament
