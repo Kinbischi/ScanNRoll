@@ -58,6 +58,25 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **One definition of "continuous filament": the continuous zone replaces the 600 mm and 500 mm length rules.**
+  - *Shape analysis* (`segmentShape.measure_segment_shape`): sort-out code 2 now means "the segment lies mostly
+    (≥ 50 %, `CONTINUOUS_RUN_ZONE_SHARE`) in a continuous zone" instead of "longer than 600 mm"
+    (`MAX_SEGMENT_LENGTH_MM` removed). A segment longer than the zone's 1 m window always lies in a zone, so no
+    length limit remains; on the ten runs every segment over 600 mm lies in a continuous zone. Dry run on the
+    caches: exactly 16 segments change to code 2 (12 kept, 3 high width change, 1 didn't rupture), nothing else.
+    **Needs a reprocess** (deferred by the user; see TODO).
+  - *2D plots* (`featurePlcTrends`, `featureProportion`): one shared selection,
+    `profileProcessingAlgorithms.analysis_runs`. Per segment: the kept segments only, for every segment value —
+    `segmentLength` and `segmentVolume` too (before, every segment ≤ 500 mm counted, sorted out or not). Per gap:
+    the gaps between two pieces of filament (`filament_span`), no length limit (before: ≤ 500 mm). Both
+    `MAX_RUN_LENGTH_MM` constants and `plot_feature_proportion(max_run_length_mm=)` are gone. May Exp1
+    (`regressionCheck`): 118 → 107 segments (the 11 sorted-out ones), median segment length within 0.3 mm except
+    at 0.06 m/s (5 → 3 segments); `defectLength` gains two real ~1 m gaps (belt moving, pump on, no filament) at
+    0.10 / 0.14 m/s — means 67.6 → 87.8 mm and 109 → 157 mm, medians unchanged — and loses one run-end gap at
+    0.16. Per-profile features, shape features and break features unchanged. Baseline re-saved.
+  - *Zone radio* (all / continuous / breaking, `ZONE_CHOICES`) in the stepwise, continuous and proportionality
+    plots: per-profile values by each profile's `isContinuousZone`, segments / gaps by where most of their profiles
+    lie. The break features ignore it (the zones are defined by the breaks).
 - **`isContinuousZone` stops at the first break of a breaking zone** (`_trim_zone_edges`, "dense ahead"
   edge correction; `CONTINUOUS_ZONE_DENSE_MM` = 500, `CONTINUOUS_ZONE_DENSE_BREAKS` = 2). The window's 5 % gap
   allowance had let every zone that runs into a breaking zone take in that zone's first break and the piece
@@ -165,6 +184,10 @@ This project does not yet use formal version numbers; changes accumulate under
   (Exp3Good2, a rupture right at the arrival); the May runs have no such step.
 
 ### Removed
+- **`isLongSegment` removed** (the stored per-profile "segment longer than 600 mm" flag, `classify_long_segments`,
+  `MAX_SEGMENT_LENGTH_MM`, the heat-map `longSeg` button). It was identical to `segmentShapeStatus` 2 on every
+  profile of the ten runs; its role passes to the continuous zone (see Changed). The heat map's "sortout" view
+  labels code 2 "continuous". The loader skips the column the existing caches still hold.
 - **`segmentRuptures` removed** (the stored 0/1 "did this segment end in a rupture" field; `segmentShape.py`,
   `profilePointsClass.py`, the heat-map display entry). No plot showed it any more; whether a segment ruptured is
   still visible as `segmentShapeStatus` 6 ("didn't rupture"), and the rupture test itself is unchanged (it still

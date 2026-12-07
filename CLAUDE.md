@@ -44,7 +44,9 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   against the data with `python profileProcessing.py --check-alignment <keys>`.
 - **Continuous zone vs breaking zone** = whether a stretch was printed as continuous filament (an occasional
   rupture included; `isContinuousZone`) or ruptures every ~10 cm — decided per profile from a 1 m window of belt
-  travel (`classify_continuous_zones`). Not the same as `isLongSegment` (one segment > 600 mm).
+  travel (`classify_continuous_zones`). A segment lying mostly in a continuous zone is a piece of continuous
+  filament, not a discrete segment: the shape analysis sorts it out (`segmentShapeStatus` 2). The 2D plots offer
+  the zone as a choice (all / continuous / breaking).
 - **Break density** = how often the filament breaks at one speed: `breakDensity`, breaks per m of belt, one
   value per ~1 m belt piece of a run's stretch on one speed level. Computed in the stepwise plot only
   (`featurePlcTrends`), not stored.

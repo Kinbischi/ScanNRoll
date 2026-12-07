@@ -202,11 +202,6 @@ PROFILE_UNITS_TO_MM = 0.01         # 1 profile unit = 0.01 mm
 # Morphological cleanup of the filament/floor run structure (clean_flat_runs), thresholds in physical mm.
 SEGMENT_MERGE_GAP_MM = 5.0     # pure-floor gaps shorter than this between two segments are bridged (filled)
 MIN_SEGMENT_LENGTH_MM = 10.0   # filament segments shorter than this (after bridging) are dropped to floor
-# A cleaned segment run longer than this is a *long segment* (an uninterrupted print), not a discrete
-# segment with a startup/body/rupture life. Flagged separately (classify_long_segments, isLongSegment) and excluded
-# from the per-segment shape analysis. Chosen from the data: the two longest runs (822 mm, 4242 mm) sit well
-# above the next (454 mm), so 600 mm cleanly splits them off. The old features (length/volume) keep all runs.
-MAX_SEGMENT_LENGTH_MM = 600.0
 # Continuous ZONE (classify_continuous_zones): where the print is continuous filament with at most an occasional
 # rupture — as opposed to a breaking zone, where the filament ruptures every ~10 cm. A profile is in one when
 # SOME belt window of CONTINUOUS_ZONE_WINDOW_MM containing it is at least CONTINUOUS_ZONE_MIN_FILL filament and
@@ -222,6 +217,13 @@ CONTINUOUS_ZONE_MAX_BREAKS = 2      # filament ends (ruptures / breaks) allowed 
 # break; the same at a zone start, looking back. Breaks inside a zone are never cut, so no holes appear.
 CONTINUOUS_ZONE_DENSE_MM = 500.0    # belt length after a zone's last break that is looked at (mm)
 CONTINUOUS_ZONE_DENSE_BREAKS = 2    # that many breaks in it = a breaking zone follows
+# Which part of the print an analysis looks at — the zone choice of the 2D plots: every printing profile, only the
+# continuous zones (`isContinuousZone`), or only the breaking zones (the rest). A segment or gap belongs to the
+# continuous zone when at least CONTINUOUS_RUN_ZONE_SHARE of its profiles lie in one; the shape analysis sorts such
+# a segment out (segmentShape, code 2: a piece of continuous filament, not a discrete segment).
+ZONE_CHOICES = ("all", "continuous", "breaking")
+CONTINUOUS_RUN_ZONE_SHARE = 0.5     # share of a segment's / gap's profiles in a continuous zone that puts it there
+SEGMENT_KEPT_STATUS = 0.0           # segmentShapeStatus of a segment the shape analysis kept (see segmentShape)
 
 # Speed levels (plateau_levels): the belt speed is set in steps, and results are compared per step.
 IDLE_SPEED = 0.0          # belt speed (m/s) meaning "machine stopped" — excluded from per-speed statistics
@@ -295,6 +297,63 @@ def filament_span(seg: np.ndarray, printing: np.ndarray, capture: np.ndarray) ->
         if filament.size:
             span[filament[0]:filament[-1] + 1] = True
     return span
+
+
+def continuous_zone_flags(profiles: list[profileData]) -> np.ndarray:
+    """Per-profile bool: the stored `isContinuousZone` flag (None -> False)."""
+    return np.array([bool(p.isContinuousZone) for p in profiles], dtype=bool)
+
+
+def in_continuous_zone(zone: np.ndarray, idx: np.ndarray) -> bool:
+    """Whether the run of profiles `idx` (a segment or a gap) belongs to the continuous zone: at least
+    `CONTINUOUS_RUN_ZONE_SHARE` of its profiles lie in one (`zone` = `continuous_zone_flags`)."""
+    return bool(idx.size) and float(zone[idx].mean()) >= CONTINUOUS_RUN_ZONE_SHARE
+
+
+def zone_mask(zone: np.ndarray, choice: str) -> np.ndarray:
+    """Per-profile bool: inside the zone `choice` (one of `ZONE_CHOICES`) — every profile, those in a continuous
+    zone, or those outside one (the breaking zones). `zone` = `continuous_zone_flags`."""
+    if choice not in ZONE_CHOICES:
+        raise ValueError(f"zone choice must be one of {ZONE_CHOICES}, got {choice!r}")
+    if choice == "all":
+        return np.ones(zone.shape, dtype=bool)
+    return zone.copy() if choice == "continuous" else ~zone
+
+
+def run_in_zone(continuous: bool, choice: str) -> bool:
+    """Whether a segment or gap is inside the zone `choice` (one of `ZONE_CHOICES`); `continuous` = it belongs to
+    the continuous zone (`in_continuous_zone`)."""
+    if choice not in ZONE_CHOICES:
+        raise ValueError(f"zone choice must be one of {ZONE_CHOICES}, got {choice!r}")
+    return choice == "all" or continuous == (choice == "continuous")
+
+
+def analysis_runs(profiles: list[profileData], printing: np.ndarray) -> dict[str, list[tuple[np.ndarray, bool]]]:
+    """The segments and gaps the per-segment / per-gap statistics of the 2D plots rest on.
+
+    Returns `{"segment": [...], "gap": [...]}`, each entry (profile indices into `profiles`, whether the run
+    belongs to the continuous zone — `in_continuous_zone`). Runs never reach from one capture into the next
+    (`capture_ids`).
+    - A segment counts when the shape analysis kept it (`segmentShapeStatus` == `SEGMENT_KEPT_STATUS`): long
+      enough to measure, not a piece of continuous filament, a shape that could be measured. The same set for
+      every per-segment value — its length and volume as well as its shape features.
+    - A gap counts when it lies between two pieces of filament laid while printing (inside `filament_span`): the
+      empty belt before the first / after the last filament of a run is no gap. No length limit.
+    `printing` = `printing_mask` of the same list.
+    """
+    seg = _segment_mask(profiles)
+    capture = capture_ids(profiles)
+    zone = continuous_zone_flags(profiles)
+    span = filament_span(seg, printing, capture)
+    runs: dict[str, list[tuple[np.ndarray, bool]]] = {"segment": [], "gap": []}
+    for idx in _contiguous_runs(seg, capture):
+        status = profiles[int(idx[0])].segmentShapeStatus
+        if status is not None and float(status) == SEGMENT_KEPT_STATUS:
+            runs["segment"].append((idx, in_continuous_zone(zone, idx)))
+    for idx in _contiguous_runs(~seg, capture):
+        if span[idx].all():
+            runs["gap"].append((idx, in_continuous_zone(zone, idx)))
+    return runs
 
 
 def plateau_levels(values: np.ndarray, times: np.ndarray, min_dwell_s: float = MIN_LEVEL_DWELL_S,
@@ -555,26 +614,6 @@ def clean_flat_runs(profiles: list[profileData],
     for p, s in zip(profiles, seg):
         p.isSegment = bool(s)
 
-def classify_long_segments(profiles: list[profileData], max_segment_mm: float = MAX_SEGMENT_LENGTH_MM) -> None:
-    """Label over-long segment runs, writing the per-profile `isLongSegment` flag (True inside an `isSegment`
-    run whose along-path length exceeds `max_segment_mm`, False elsewhere). Was `isContinuousFilament` before
-    2026-12; for a stretch printed as continuous filament with occasional ruptures see `isContinuousZone`.
-
-    A long segment is an uninterrupted print with no single startup/body/rupture life, so it is a
-    different object from a discrete segment; the per-segment shape analysis skips it. This is an *additional*
-    label on top of `isSegment` (which is left unchanged, so the length/volume run measures still cover every
-    run). Run after `clean_flat_runs`; needs the PLC-joined physical spacing (`profile_advance_distances`).
-    """
-    for p in profiles:
-        p.isLongSegment = False
-    if not profiles:
-        return
-    dist = profile_advance_distances(profiles)
-    for run in _contiguous_runs(_segment_mask(profiles)):
-        if float(np.sum(dist[run])) * PROFILE_UNITS_TO_MM > max_segment_mm:
-            for i in run:
-                profiles[i].isLongSegment = True
-
 
 def classify_continuous_zones(profiles: list[profileData], window_mm: float = CONTINUOUS_ZONE_WINDOW_MM,
                               min_fill: float = CONTINUOUS_ZONE_MIN_FILL,
@@ -590,9 +629,11 @@ def classify_continuous_zones(profiles: list[profileData], window_mm: float = CO
     towards its edges: the stretch right before a breaking zone stays continuous. The window's gap allowance
     would let a zone reach one segment into a breaking zone, so a zone whose last break is followed by
     `dense_breaks` more within `dense_mm` is cut back to that break (mirrored at its start). Windows stay
-    inside one run (`capture_ids`) and must have their full length. Unlike `isLongSegment` (one segment
-    longer than `MAX_SEGMENT_LENGTH_MM`), a filament that breaks now and then stays one zone. Run after
-    `clean_flat_runs`; needs the PLC-joined physical spacing (`profile_advance_distances`).
+    inside one run (`capture_ids`) and must have their full length. A filament that breaks now and then stays
+    one zone, and a segment longer than the window always lies in one (a window inside it is all filament, no
+    break) — so the zone is also what tells a discrete segment from a piece of continuous filament
+    (`segmentShape`, sort-out code 2). Run after `clean_flat_runs`; needs the PLC-joined physical spacing
+    (`profile_advance_distances`).
     """
     flags = np.zeros(len(profiles), dtype=bool)
     if profiles:

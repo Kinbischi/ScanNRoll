@@ -49,11 +49,12 @@ THE FEATURES (broadcast onto every profile of the segment, like segmentVolume; p
 
 WEIRD-SEGMENT SORT-OUT (`segmentShapeStatus`, a per-segment 0-6 DEBUG code; the shape features above are set
 only for status 0 = KEPT, so weird segments drop out of the thinning plots but you can SEE why each is out):
-  0 kept | 1 too short (< 50 mm) | 2 long segment (> 600 mm, `isLongSegment`) | 3 degenerate (no body) |
-  4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
+  0 kept | 1 too short (< 50 mm) | 2 continuous filament (mostly in a continuous zone, `isContinuousZone`) |
+  3 degenerate (no body) | 4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
   5 high width change (outer width swings > `WIDTH_CHANGE_MAX_FRAC` of the body width across the body:
     turbulent/spreading, so the area taper misleads) | 6 didn't rupture (ended thick / truncated).
-  The sort-out is shape-analysis only; length/volume/defect keep every segment.
+  The stored length/volume stay on every segment, but the plots read every per-segment value — length and
+  volume included — from kept segments only (`profileProcessingAlgorithms.analysis_runs`).
 
 WHY THESE CHOICES (validated on 120 real Exp1 segments):
   - The body is the *actual* plateau (band-based), not a fixed 25-75 % window: the fixed window mis-samples
@@ -62,10 +63,12 @@ WHY THESE CHOICES (validated on 120 real Exp1 segments):
   - A separate "rupture sharpness" was rejected as smoothing-fragile; `segmentRuptureLength` is the
     abruptness measure. `segmentSettleLength` was dropped as soft. `segmentCriticalWidth` (the outer width
     at the same rupture profile as `segmentCriticalArea`) is kept for the per-segment proportionality checks.
-  - Only *discrete* segments are analysed: length in [`SEGMENT_SHAPE_MIN_LENGTH_MM` (50 mm),
-    `MAX_SEGMENT_LENGTH_MM` (600 mm)]. Below 50 mm the taper is noisy (a mm cut, not a profile-count cut, so it
-    holds across belt speeds); above 600 mm the run is a long segment (`isLongSegment`), a
-    different object with no single startup/rupture, handled separately.
+  - Only *discrete* segments are analysed: at least `SEGMENT_SHAPE_MIN_LENGTH_MM` (50 mm) long and not mostly
+    in a continuous zone. Below 50 mm the taper is noisy (a mm cut, not a profile-count cut, so it holds across
+    belt speeds); a segment in a continuous zone is a piece of continuous filament — between occasional
+    ruptures, or one long uninterrupted print — with no single startup/rupture life. There is no length limit:
+    a segment longer than the zone window (1 m) always lies in a continuous zone (until 2026-12 a > 600 mm rule
+    did this job; it caught no segment the zone misses).
   - The body ends `SEGMENT_BODY_RUPTURE_MARGIN_MM` before the cliff so the pre-rupture roll-off does not bias
     the taper (previously body_end could touch the cliff top, or run to the last profile on a non-rupturing run).
   - Everything is arc-length (mm) based, so the features are speed-robust; a segment's median speed and the
@@ -82,10 +85,12 @@ from scipy.stats import spearmanr, theilslopes
 
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
-    MAX_SEGMENT_LENGTH_MM,
     PROFILE_UNITS_TO_MM,
+    SEGMENT_KEPT_STATUS,
     _contiguous_runs,
     _segment_mask,
+    continuous_zone_flags,
+    in_continuous_zone,
     profile_advance_distances,
 )
 
@@ -100,8 +105,9 @@ RUPTURE_GATE_FRAC = 0.40          # a segment "ruptures" if its end level < this
 SEGMENT_END_SPAN_MM = 1.5         # end level = median of the signal over the last this-many mm
 SEGMENT_BODY_RUPTURE_MARGIN_MM = 3.0  # the body plateau must end at least this far before the cliff top / segment end (keeps the pre-rupture roll-off out of the taper fit)
 PEAK_MARK_HALFWIDTH = 5           # profiles each side of the overshoot peak flagged in segmentSection (survives decimation)
-# Length gating (mm), evaluated on the physical arc-length. Below MIN, a segment is too short to shape-analyse
-# stably (its taper is noisy); above MAX_SEGMENT_LENGTH_MM it is a continuous filament, not a discrete segment.
+# Which segments are shape-analysed. Below SEGMENT_SHAPE_MIN_LENGTH_MM (physical arc-length) a segment is too
+# short to shape-analyse stably (its taper is noisy); a segment lying mostly in a continuous zone
+# (`profileProcessingAlgorithms.in_continuous_zone`) is a piece of continuous filament, not a discrete segment.
 SEGMENT_SHAPE_MIN_LENGTH_MM = 50.0  # segments shorter than this are not shape-analysed (features stay None)
 # Weird-segment sort-out (shape analysis only; see segmentShapeStatus). A segment whose plateau is shorter than
 # MIN_BODY_LENGTH_MM gives a degenerate (steep, unreliable) taper; one whose outer width swings by more than
@@ -113,7 +119,7 @@ WIDTH_CHANGE_MAX_FRAC = 0.40     # sort out if (max-min widthOuter over the body
 _SECTION_BODY, _SECTION_RUPTURE, _SECTION_PEAK = 1.0, 2.0, 3.0
 
 # segmentShapeStatus codes: 0 = kept (shape-analysed); 1-6 = sorted out of the shape analysis, with the reason.
-_STATUS_KEPT, _STATUS_TOO_SHORT, _STATUS_CONTINUOUS = 0.0, 1.0, 2.0
+_STATUS_KEPT, _STATUS_TOO_SHORT, _STATUS_CONTINUOUS = SEGMENT_KEPT_STATUS, 1.0, 2.0
 _STATUS_DEGENERATE, _STATUS_TINY_BODY, _STATUS_HIGH_WIDTH, _STATUS_NO_RUPTURE = 3.0, 4.0, 5.0, 6.0
 
 _SEGMENT_SHAPE_FIELDS = ("segmentBodyAreaThinning", "segmentBodyAreaSteadiness",
@@ -312,8 +318,9 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
 
     Every `isSegment` run gets a `segmentShapeStatus` code (0 kept, 1-6 = sorted out of the shape analysis;
     see the module constants). On a sorted-out segment the thinning/shape features + `segmentSection` stay
-    None, so it drops out of the thinning plots while the status records why. Only the shape analysis is gated this way —
-    `segmentLength` / `segmentVolume` / `defectLength` still cover every run.
+    None, so it drops out of the thinning plots while the status records why. The stored `segmentLength` /
+    `segmentVolume` / `defectLength` still cover every run; the plots read per-segment values from kept
+    segments only (`profileProcessingAlgorithms.analysis_runs`).
 
     Sets on each segment profile (None off-segment or on a sorted-out segment; NaN where a phase is
     absent):
@@ -328,12 +335,13 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     - `segmentSection` (1/2/3, else NaN) per-profile phase flag for the heat map: 1 body, 2 rupture,
                                          3 the overshoot-peak band; the start ramp + shoulder are NaN
     - `segmentShapeStatus` (0-6)         per-segment sort-out reason (heat-map debug): 0 kept, 1 too short,
-                                         2 long segment, 3 degenerate, 4 tiny body, 5 high width
+                                         2 continuous filament, 3 degenerate, 4 tiny body, 5 high width
                                          change, 6 didn't rupture
 
-    Needs `isSegment` (clean_flat_runs) + areaShoelace + widthOuter (measure_filament_area / width) + the
-    PLC-joined spacing (profile_advance_distances). Run after clean_flat_runs / measure_run_lengths. See the
-    module constants for the (empirical) window and threshold values.
+    Needs `isSegment` (clean_flat_runs) + `isContinuousZone` (classify_continuous_zones) + areaShoelace +
+    widthOuter (measure_filament_area / width) + the PLC-joined spacing (profile_advance_distances). Run after
+    clean_flat_runs / classify_continuous_zones / measure_run_lengths. See the module constants for the
+    (empirical) window and threshold values.
     """
     for p in profiles:
         for f in _SEGMENT_SHAPE_FIELDS:
@@ -345,14 +353,15 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     area = np.array([p.areaShoelace if p.areaShoelace is not None else np.nan for p in profiles], float)
     width = np.array([p.widthOuter if p.widthOuter is not None else np.nan for p in profiles], float)
     height = np.array([p.heightP95 if p.heightP95 is not None else np.nan for p in profiles], float)
+    zone = continuous_zone_flags(profiles)
 
     for run in _contiguous_runs(_segment_mask(profiles)):
         s_mm = np.concatenate([[0.0], np.cumsum(dist[run][1:])]) * PROFILE_UNITS_TO_MM  # arc-length (mm)
         L_mm = float(s_mm[-1])
-        # Length gate first (a run outside the discrete-segment band is sorted out before any taper fitting).
+        # Is it a discrete segment at all? Sorted out before any taper fitting.
         if L_mm < SEGMENT_SHAPE_MIN_LENGTH_MM:
             status, values, sections = _STATUS_TOO_SHORT, None, None
-        elif L_mm > MAX_SEGMENT_LENGTH_MM:
+        elif in_continuous_zone(zone, run):
             status, values, sections = _STATUS_CONTINUOUS, None, None
         else:
             A = _median_smooth(area[run], SEGMENT_SHAPE_SMOOTH)

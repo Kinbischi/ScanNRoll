@@ -36,6 +36,12 @@ Single vs multiple features (auto-switch):
 A **median/mean toggle** switches the central statistic everywhere (median with a 25-75 IQR band, or
 mean with a +/-std band); in the single stepwise view it just moves the central line on the box/violin.
 
+What is plotted: the printing profiles (`printing_mask`); per segment, the segments the shape analysis kept, for
+every segment feature (length and volume too); per gap, the gaps between two pieces of filament
+(`profileProcessingAlgorithms.analysis_runs`). A **zone radio** (all / continuous / breaking) narrows it to the
+continuous zones (`isContinuousZone`) or the breaking zones: per profile by its own flag, per segment / gap by
+where most of its profiles lie. The break features ignore it — the zones are defined by the breaks.
+
 Several runs (compare view): when the list holds several runs (`dataAnalysisSetup.load_runs`), a
 **"compare by" radio** splits the data by **material** (the runs of a mix pooled) or by **run**, one colour
 per group (`compareGroups`). Colour then means the group, so ONE feature is shown at a time (ticking another
@@ -56,8 +62,9 @@ from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_co
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
-    BELT_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, capture_ids,
-    channel_levels, filament_span, printing_mask, profile_advance_distances,
+    BELT_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, ZONE_CHOICES, _contiguous_runs, _segment_mask, analysis_runs,
+    capture_ids, channel_levels, continuous_zone_flags, filament_span, printing_mask, profile_advance_distances,
+    run_in_zone, zone_mask,
 )
 from profilePointsClass import profileData
 
@@ -114,7 +121,6 @@ BREAK_PIECE_M = 1.0         # belt length of a piece (m): a stretch of L m is cu
 _POOLED_MARKER = "D"        # marker of a level's pooled break value (a diamond)
 _POOLED_COLOUR = "crimson"  # its colour in the single view (compare view: the group's colour)
 RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES + BREAK_FEATURES
-MAX_RUN_LENGTH_MM = 500.0   # runs longer than 0.5 m are dropped (a long continuous filament/defect isn't interesting)
 MIN_RUNS_FOR_BOX = 4        # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
 _LAYOUTS = ("overlay", "panels")  # stepwise compare view: the groups as lines on one axes / one box-plot panel each
 MAX_PANEL_COLUMNS = 4       # "panels" layout: up to this many groups in one row; more are split over two rows
@@ -180,6 +186,10 @@ class FeaturePlcPlot:
         self._kind = kind
         self._stat = "median"
         self._shape = "box"
+        # zone choice (all / continuous / breaking): which shown profiles count, by their isContinuousZone flag;
+        # segments / gaps carry their own zone (`analysis_runs`)
+        self._zone = ZONE_CHOICES[0]
+        self._zone_kept = continuous_zone_flags(profs)
         self._ymode = "keep"    # multi-feature overlay y-axis: "keep" real unit when shared, else "scale" (0-1)
         self._suppress = False  # re-entrancy guard for the continuous x-panel's single-select behaviour
 
@@ -233,25 +243,22 @@ class FeaturePlcPlot:
         """Precompute per-run datapoints for the RUN_FEATURES and the full-list lookups they need.
 
         Builds `self._runs = {"segment": [...], "defect": [...]}` where each entry is
-        `(idx, length_mm, {feature: display_value})`; `self._full_chan` (full channel arrays) and
-        `self._full_printing` (the `printing_mask` over the full list). Also overwrites each run feature's
-        normalisation scale with one derived from its per-run values (≤ 0.5 m), so the overlay 0-1 mapping
-        matches the plot.
+        `(idx, {feature: display_value}, in a continuous zone)` — the kept segments and the gaps between filament
+        of `analysis_runs`; `self._full_chan` (full channel arrays) and `self._full_printing` (the `printing_mask`
+        over the full list). Also overwrites each run feature's normalisation scale with one derived from its
+        per-run values, so the overlay 0-1 mapping matches the plot.
         """
         seg = _segment_mask(profiles)  # cleaned isSegment — segments vs defect gaps
         capture = capture_ids(profiles)  # several runs in one list: a segment / gap ends where its run ends
         self._full_seg_id = _segment_ids(seg, capture)  # for counting the segments a level's profiles come from
         self._full_chan = {c: _feature_values(profiles, c) for c in channels}
         self._full_printing = printing
+        selected = analysis_runs(profiles, printing)
         self._runs = {"segment": [], "defect": []}
-        for kind_key, mask, feats in (("segment", seg, SEGMENT_FEATURES), ("defect", ~seg, DEFECT_FEATURES)):
-            length_field = "segmentLength" if kind_key == "segment" else "defectLength"
-            for idx in _contiguous_runs(mask, capture):
+        for kind_key, runs, feats in (("segment", selected["segment"], SEGMENT_FEATURES),
+                                      ("defect", selected["gap"], DEFECT_FEATURES)):
+            for idx, continuous in runs:
                 head = profiles[int(idx[0])]
-                length_raw = getattr(head, length_field)
-                if length_raw is None:  # need the run length for the filters; skip runs without it
-                    continue
-                length_mm = float(length_raw) * FEATURE_DISPLAY[length_field][1]
                 # per-feature display value; a missing feature (None / NaN — e.g. the rupture fields on a
                 # segment that ended thick) becomes NaN, so that feature's runs are skipped downstream while
                 # the run still contributes the features it does have (e.g. its taper).
@@ -260,7 +267,7 @@ class FeaturePlcPlot:
                     v = getattr(head, f)
                     values[f] = (float(v) * FEATURE_DISPLAY[f][1]
                                  if v is not None and np.isfinite(float(v)) else np.nan)
-                self._runs[kind_key].append((idx, length_mm, values))
+                self._runs[kind_key].append((idx, values, continuous))
         # break features: where the breaks are, the belt between each run's first and last filament (the empty
         # lead-in / run-out is no print), the belt travel per profile (m) and the deposition speed (for
         # breaks / s); the belt pieces of each channel are cut on first use (`_break_pieces`)
@@ -270,15 +277,13 @@ class FeaturePlcPlot:
         self._full_dist_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
         self._full_dep_speed = _feature_values(profiles, BELT_SPEED)  # read at deposition
         self._pieces: dict[str, list] = {}
-        # per-run normalisation scale for the run features (values within the length cutoff; break features:
-        # their pieces on the initial channel)
+        # per-run normalisation scale for the run features (break features: their pieces on the initial channel)
         for f in self._features:
             if f in BREAK_FEATURES:
                 vals = np.array([v[f] for _, _, v in self._break_pieces(self._channel)], dtype=float)
             elif f in RUN_FEATURES:
                 bucket = "segment" if f in SEGMENT_FEATURES else "defect"
-                vals = np.array([v[f] for _, length_mm, v in self._runs[bucket]
-                                 if length_mm <= MAX_RUN_LENGTH_MM], dtype=float)
+                vals = np.array([v[f] for _, v, _ in self._runs[bucket]], dtype=float)
             else:
                 continue
             if vals.size:
@@ -322,19 +327,28 @@ class FeaturePlcPlot:
 
     def _levels(self, channel: str) -> np.ndarray:
         """The channel's fixed set of x-axis levels: the sorted distinct values it is HELD at over the printing
-        profiles (transients — ramp steps, blips — are no level; see `plateau_levels`)."""
+        profiles (transients — ramp steps, blips — are no level; see `plateau_levels`). Not narrowed by the zone
+        choice, so the axis stays put when the zone changes."""
         lv = self._level[channel]
         return np.unique(lv[np.isfinite(lv)])
+
+    def _in_zone(self, values: np.ndarray) -> np.ndarray:
+        """`values` (one per shown profile) with NaN where the profile lies outside the zone choice, so it drops
+        out of every per-profile statistic (levels, trends, correlations, counts)."""
+        if self._zone == "all":
+            return values
+        return np.where(zone_mask(self._zone_kept, self._zone), values, np.nan)
 
     def _run_level_values(self, feature: str, channel: str, group: "int | None" = None) -> tuple[dict, dict]:
         """Per-run datapoints of a RUN_FEATURE grouped by the active channel's level.
 
         Returns `(per_level, counts)` mapping level -> list of per-run values / surviving-run count.
-        A run is dropped if it is longer than `MAX_RUN_LENGTH_MM`, spans more than one level of `channel`
-        over its printing profiles, touches a transient of it, or has no printing profile with channel
-        data — so each surviving run sits at exactly one level. `group` (compare view) keeps only the
-        segments / defects of that group of the active "compare by" mode. A break feature takes one value per
-        belt piece instead (`_break_pieces`; every piece sits on one level by construction).
+        The runs are the kept segments / the gaps between filament (`analysis_runs`) inside the zone choice; a
+        run is dropped if it spans more than one level of `channel` over its printing profiles, touches a
+        transient of it, or has no printing profile with channel data — so each surviving run sits at exactly
+        one level. `group` (compare view) keeps only the segments / defects of that group of the active
+        "compare by" mode. A break feature takes one value per belt piece instead (`_break_pieces`; every
+        piece sits on one level by construction; the zone choice does not apply).
         """
         if feature in BREAK_FEATURES:
             return self._break_level_values(feature, channel, group)
@@ -343,10 +357,10 @@ class FeaturePlcPlot:
         member = self._group_full[self._compare]
         per_level: dict[float, list[float]] = {}
         counts: dict[float, int] = {}
-        for idx, length_mm, values in self._runs[bucket]:
+        for idx, values, continuous in self._runs[bucket]:
             if group is not None and member[int(idx[0])] != group:
                 continue
-            if length_mm > MAX_RUN_LENGTH_MM:
+            if not run_in_zone(continuous, self._zone):
                 continue
             if not np.isfinite(values[feature]):  # this feature is absent on this run (e.g. no rupture) -> skip
                 continue
@@ -447,10 +461,17 @@ class FeaturePlcPlot:
         # stepwise: the count strip under the plot, on the same speed axis (zooming one moves the other)
         self._count_ax = (self.fig.add_axes(_STRIP_RECT, sharex=self.ax) if self._kind == "stepwise" else None)
         self.cax = self.fig.add_axes((0.795, 0.12, 0.015, 0.80))  # hexbin colour bar (continuous only)
-        self._stat_ax = self.fig.add_axes((0.855, 0.08, 0.14, 0.15), frame_on=True)
+        self._stat_ax = self.fig.add_axes((0.855, 0.08, 0.065, 0.15), frame_on=True)
         self._stat_ax.set_title("stat", fontsize=11)
         self._stat_radio = RadioButtons(self._stat_ax, list(_STATS), active=_STATS.index(self._stat))
         self._stat_radio.on_clicked(self._on_stat)
+        # zone choice (all / continuous / breaking), next to the stat radio
+        self._zone_ax = self.fig.add_axes((0.925, 0.08, 0.07, 0.15), frame_on=True)
+        self._zone_ax.set_title("zone", fontsize=11)
+        self._zone_radio = RadioButtons(self._zone_ax, list(ZONE_CHOICES), active=ZONE_CHOICES.index(self._zone))
+        for t in self._zone_radio.labels:
+            t.set_fontsize(9)
+        self._zone_radio.on_clicked(self._on_zone)
 
         # multi-feature overlay y-axis mode: "keep unit" (default; real unit when the shown features share
         # one) vs "scale" (normalised 0-1). Only affects the 2+-feature overlay; a lone feature is always
@@ -607,6 +628,11 @@ class FeaturePlcPlot:
         self._stat = label
         self._render()
 
+    def _on_zone(self, label: str) -> None:
+        """Radio callback: which zones count — all, the continuous zones, or the breaking zones."""
+        self._zone = label
+        self._render()
+
     def _on_shape(self, label: str) -> None:
         self._shape = label
         self._render()
@@ -632,11 +658,12 @@ class FeaturePlcPlot:
         self.cax.set_visible(False)
         channel = self._channel
         # x from the active x key: the channel's per-profile LEVEL (stepwise; NaN on a transient, so those
-        # profiles drop out of the per-level groups and the correlation) or any subject's values (continuous)
-        x = self._level[channel] if self._kind == "stepwise" else self._phys[channel]
+        # profiles drop out of the per-level groups and the correlation) or any subject's values (continuous);
+        # NaN too outside the zone choice
+        x = self._in_zone(self._level[channel] if self._kind == "stepwise" else self._phys[channel])
         visible = [f for f in self._features if self._visible[f]]
         groups = self._groups[self._compare]
-        what = self._kind
+        what = self._kind if self._zone == "all" else f"{self._kind}, {self._zone} zones"
         in_panels = False
         # stepwise: the count strip under the plot, unless nothing is shown or the groups are drawn as panels.
         # Laid out before drawing, since the panels are placed inside the main axes' frame.
@@ -654,7 +681,7 @@ class FeaturePlcPlot:
         elif len(groups) > 1:  # compare view: one feature, one colour per group
             visible = visible[:1]
             in_panels = self._render_groups(x, visible[0], groups)
-            what = f"{self._kind}, by {self._compare}"
+            what = f"{what}, by {self._compare}"
             counted = [(visible[0], group.colour, number) for number, group in enumerate(groups)]
         elif self._kind == "stepwise":
             counted = self._render_stepwise(x, visible)
@@ -887,17 +914,17 @@ class FeaturePlcPlot:
                       ) -> tuple[dict[float, int], str, bool]:
         """How many segments (or gaps) `feature`'s numbers at each level rest on — exactly the ones drawn.
 
-        A run feature: the segments / gaps `_run_level_values` keeps (≤ `MAX_RUN_LENGTH_MM`, on one level, a
-        value for this feature), or a break feature's belt pieces. A per-profile feature: the segments the
-        shown profiles with a value come from (a segment spanning two levels counts at both). `group` = one
-        group of the compare view. Returns (level -> count, what is counted, whether a box needs
-        `MIN_RUNS_FOR_BOX` of them)."""
+        A run feature: the segments / gaps `_run_level_values` keeps (kept segments / gaps between filament in
+        the zone choice, on one level, a value for this feature), or a break feature's belt pieces. A
+        per-profile feature: the segments the shown profiles with a value (in the zone choice) come from (a
+        segment spanning two levels counts at both). `group` = one group of the compare view. Returns
+        (level -> count, what is counted, whether a box needs `MIN_RUNS_FOR_BOX` of them)."""
         if feature in RUN_FEATURES:
             _, counts = self._run_level_values(feature, self._channel, group)
             noun = ("belt pieces" if feature in BREAK_FEATURES else "gaps" if feature in DEFECT_FEATURES
                     else "segments")
             return counts, noun, True
-        xr, yv = self._level[self._channel], self._phys[feature]
+        xr, yv = self._in_zone(self._level[self._channel]), self._phys[feature]
         sel = np.isfinite(yv) & (self._seg_id >= 0)
         if group is not None:
             sel &= self._group_kept[self._compare] == group
@@ -943,11 +970,11 @@ class FeaturePlcPlot:
         notes = []
         light_note = f"; light = fewer than {MIN_RUNS_FOR_BOX} (no box)" if light else ""
         if any(f in RUN_FEATURES and f not in BREAK_FEATURES for f, _, _ in counted):
-            notes.append(f"per segment / gap: those ≤ {MAX_RUN_LENGTH_MM:g} mm on one level" + light_note)
+            notes.append("per segment / gap: kept segments, gaps between filament, on one level" + light_note)
             light_note = ""
         if any(f in BREAK_FEATURES for f, _, _ in counted):
             notes.append(f"per belt piece: each run's stretch on one level cut into ~{BREAK_PIECE_M:g} m pieces"
-                         + light_note)
+                         + (", all zones" if self._zone != "all" else "") + light_note)
         if False in kinds:
             notes.append("per profile: the segments the profiles come from")
         ax.set_title("counted " + "  |  ".join(notes), fontsize=8, loc="left", color="0.35", pad=3)
@@ -985,7 +1012,7 @@ class FeaturePlcPlot:
             xs = np.array([lv for lv, vals in per_level.items() for _ in vals])
             ys = np.array([v for vals in per_level.values() for v in vals])
             return self._spearman(xs, ys)
-        return self._spearman(self._level[channel], self._phys[feature])
+        return self._spearman(self._in_zone(self._level[channel]), self._phys[feature])
 
     def _step_legend_label(self, feature: str, channel: str) -> str:
         """Overlay legend entry for the stepwise view: feature + its (run-aware) Spearman r."""

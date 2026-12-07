@@ -18,7 +18,6 @@ from profileLoading import count_profiles, load_profiles, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     categorize_floor_points,
-    classify_long_segments,
     classify_continuous_zones,
     clean_flat_runs,
     flag_flat_profiles,
@@ -126,9 +125,8 @@ def main(key: str | None = None) -> None:
     # sub-10 mm filament blips from the noisy per-profile categorisation. Needs physical distances
     # (rollerbandSpeedAtScan, from the join), so it runs here — before the run-based measures below.
     clean_flat_runs(profiles)
-    # Label over-long segment runs as continuous filament (not discrete segments); shape analysis skips them.
-    classify_long_segments(profiles)  # -> isLongSegment
-    # Label the stretches printed as continuous filament, an occasional rupture included (vs breaking zones).
+    # Label the stretches printed as continuous filament, an occasional rupture included (vs breaking zones);
+    # the shape analysis below skips the segments that lie in one.
     classify_continuous_zones(profiles)      # -> isContinuousZone
 
     # Filament-segment volume runs here (not in process_profiles) because it needs the physical
@@ -137,7 +135,7 @@ def main(key: str | None = None) -> None:
     measure_run_lengths(profiles)      # -> segmentLength (filament runs), defectLength (pure-floor runs)
     # Per-segment shape (thinning / startup / rupture) along the print path; needs the cleaned segments
     # and the physical spacing, so it runs here alongside the other run-based measures. Analyses only
-    # discrete segments (SEGMENT_SHAPE_MIN_LENGTH_MM <= length <= MAX_SEGMENT_LENGTH_MM).
+    # discrete segments: at least SEGMENT_SHAPE_MIN_LENGTH_MM long and not in a continuous zone.
     measure_segment_shape(profiles)    # -> segmentBody{Area,Width,Height}{Thinning,Steadiness}, segmentCriticalArea,
                                        #    segmentRuptureLength, segmentHeadOvershoot, segmentSection
 

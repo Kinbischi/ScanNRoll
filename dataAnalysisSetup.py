@@ -66,7 +66,7 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
                     "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                     "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",
                     "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # did it rupture? -> segmentShapeStatus 6
-                    "isNotFlat", "isSegment", "isLongSegment", "isContinuousZone",
+                    "isNotFlat", "isSegment", "isContinuousZone",
                     "segmentShapeStatus", "segmentSection")
 
 _cache: dict = {}  # in-process cache of ONE loaded run (so repeated cell runs don't reload); keyed by "key"
