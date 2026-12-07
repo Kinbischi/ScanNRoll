@@ -86,7 +86,7 @@ FEATURE_DISPLAY = {
     "rollerbandSpeed": ("rollerbandSpeed", 1.0, "m/s"),
     # depositionSpeed = the belt speed when the scanned cross-section left the nozzle. Same colour group as
     # rollerbandSpeed (the speed at scan time), so one colour means one speed in both views and switching
-    # between them shows the stretch after each speed change where the two differ (= isSpeedTransition).
+    # between them shows the stretch after each speed change where the two differ.
     "depositionSpeed": ("rollerbandSpeed", 1.0, "m/s"),
     "mortarPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
     # depositionPumpFlow = the mortar pump flow when the cross-section left the nozzle (colour group shared
@@ -127,7 +127,7 @@ _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 # when there are at most _MAX_VALUE_TICKS of them — otherwise the bar keeps its numeric ticks.
 _TICK_LABELS: dict[str, dict[float, str]] = {
     **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isLongSegment",
-                                                  "isContinuousZone", "isSpeedTransition")},
+                                                  "isContinuousZone")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
 }
 _TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed"})
@@ -154,8 +154,7 @@ _VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now 
 # `segmentSection` (the startup/body/rupture phase code) is coloured over ALL points too, so each segment's
 # phase bands show full-width in the print context (off-segment = NaN).
 _ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isLongSegment", "isContinuousZone", "defectLength",
-                                 "segmentSection", "segmentShapeStatus",
-                                 "isSpeedTransition"})  # 0/1 flag: also marks the gaps between segments
+                                 "segmentSection", "segmentShapeStatus"})
 
 
 def _feature_pointset(feature: str) -> "str | None":
@@ -256,7 +255,7 @@ _PLC_LABEL: dict[str, str] = {
     "rollerbandHeight": "rbHeight", "rollerbandSpeed": "rbSpeed", "viscoPump1_VMAflow": "visco1",
     "viscoPump2_AcceleratorFlow": "visco2", "pipePressureDifference": "pPipeDiff",
     "flowVelocity": "flowVel", "conveyorExtrusionVelocityDifference": "conv-extrVel",
-    "depositionSpeed": "depSpeed", "isSpeedTransition": "speedTrans", "depositionPumpFlow": "depFlow",
+    "depositionSpeed": "depSpeed", "depositionPumpFlow": "depFlow",
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
 _SELECTOR_CHAR_PX = 11  # approx px per character (button labels, font 10) for sizing each row's button pitch

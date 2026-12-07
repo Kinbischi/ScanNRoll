@@ -99,16 +99,6 @@ class profileData:
     material: Optional[str] = None     # material label shared by the runs of one mix (e.g. "W/C 1.375, VMA 0 %")
 
     @property
-    def isSpeedTransition(self) -> Optional[bool]:
-        """True where the belt speed at scan time differs from the speed this cross-section was deposited
-        at — i.e. the stretch right after a speed change, in which the sensor still sees material laid down
-        at the previous speed. Derived from `rollerbandSpeed` and `depositionSpeed`, not a stored field
-        (no cache slot); a 0/1 heat-map debug view. None if either speed is missing."""
-        if self.depositionSpeed is None or self.rollerbandSpeed is None:
-            return None
-        return self.depositionSpeed != self.rollerbandSpeed
-
-    @property
     def isNotFlat(self) -> Optional[bool]:
         """Inverse of `isFlat` (True = the profile HAS filament points). Derived, not a stored field,
         so it needs no cache slot; used as a 0/1 heat-map feature that shares the "filament = high"

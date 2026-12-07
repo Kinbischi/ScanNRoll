@@ -46,10 +46,9 @@ DERIVED_PLC_COLUMNS: tuple[str, ...] = ("pipePressureDifference", "conveyorExtru
 
 # Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
 # time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` and `depositionPumpFlow` (stored on
-# each profile by the join) and `isSpeedTransition` (a 0/1 `profileData` property: scan-time speed !=
-# deposition speed), listed right after `rollerbandSpeed`. `depositionTime` is stored too — the moment of
-# the deposition reading, which the speed levels are judged at (`deposition_levels`); not a plot channel.
-DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "isSpeedTransition", "depositionPumpFlow")
+# each profile by the join), listed right after `rollerbandSpeed`. `depositionTime` is stored too — the moment
+# of the deposition reading, which the speed levels are judged at (`deposition_levels`); not a plot channel.
+DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "depositionPumpFlow")
 SPEED_CHANNEL = "rollerbandSpeed"   # belt speed (m/s): integrated to belt travel; also marks belt stop / start
 PUMP_CHANNEL = "mortarPumpFlow"     # mortar pump flow (L/min)
 NOZZLE_TO_SENSOR_DISTANCE_M = 0.5   # belt travel (m) from the nozzle to the sensor's laser line — one value for all runs

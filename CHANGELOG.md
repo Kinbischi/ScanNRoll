@@ -115,6 +115,8 @@ This project does not yet use formal version numbers; changes accumulate under
   `ruptureFraction` (the share of 50–600 mm segments per speed that end thin; dropped — the per-segment gate
   `segmentRuptures` stays). Its tests moved to the stepwise plot: pooling across runs, break pieces only on held
   speeds, levels by the deposition speed, per-run vs per-material counts.
+- **`isSpeedTransition` removed** (the `profileData` property, its heat-map button `speedTrans`). It only marked
+  where the scan-time and the deposition-time belt speed differ; no calculation used it. No stored data changes.
 
 ### Added
 - **"Compare by: material / run" in the 2D plots — seventh code step of the multi-material extension

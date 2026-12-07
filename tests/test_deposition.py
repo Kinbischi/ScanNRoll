@@ -73,13 +73,13 @@ def test_join_stores_the_deposition_state_next_to_the_scan_time_state() -> None:
     plc = _log(lambda t: 0.1 if t < 30.0 else 0.2)
     plc.channels["mortarPumpFlow"][plc.time >= 28.0] = 0.0  # pump switched off at t = 28 s
     early, plateau, transition, settled = join_plc_to_profiles(_profiles_at([2.0, 20.0, 31.0, 40.0]), plc)
-    assert early.rollerbandSpeed == 0.1 and early.depositionSpeed is None and early.isSpeedTransition is None
+    assert early.rollerbandSpeed == 0.1 and early.depositionSpeed is None
     assert early.depositionTime is None                                    # laid down before the log began
     assert plateau.depositionTime == pytest.approx(15.0, abs=2 * DT)       # 0.5 m at 0.1 m/s = 5 s earlier
     assert transition.depositionTime == pytest.approx(27.0, abs=2 * DT)    # 0.2 m at 0.2 m/s + 0.3 m at 0.1 m/s
-    assert (plateau.rollerbandSpeed, plateau.depositionSpeed, plateau.isSpeedTransition) == (0.1, 0.1, False)
-    assert (transition.rollerbandSpeed, transition.depositionSpeed, transition.isSpeedTransition) == (0.2, 0.1, True)
-    assert (settled.rollerbandSpeed, settled.depositionSpeed, settled.isSpeedTransition) == (0.2, 0.2, False)
+    assert (plateau.rollerbandSpeed, plateau.depositionSpeed) == (0.1, 0.1)
+    assert (transition.rollerbandSpeed, transition.depositionSpeed) == (0.2, 0.1)   # still old-speed material
+    assert (settled.rollerbandSpeed, settled.depositionSpeed) == (0.2, 0.2)
     # scanned at 31 s but laid at 27 s, when the pump was still on; at 40 s it shows material laid with the pump off
     assert transition.mortarPumpFlow == 0.0 and transition.depositionPumpFlow == 1.03
     assert settled.depositionPumpFlow == 0.0
