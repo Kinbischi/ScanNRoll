@@ -61,7 +61,6 @@ FEATURE_DISPLAY = {
     "segmentCriticalWidth":     ("segmentCriticalWidth", 1.0, "mm"),
     "segmentRuptureLength":     ("segmentRuptureLength", 1.0, "mm"),
     "segmentHeadOvershoot":     ("segmentHeadOvershoot", 1.0, "%"),
-    "segmentRuptures":          ("segmentRuptures", 1.0, ""),
     "segmentSection":           ("segmentSection", 1.0, ""),   # per-profile phase code (1/2/3); debug view
     "segmentShapeStatus":       ("segmentShapeStatus", 1.0, ""),  # per-segment sort-out reason (0-6); debug view
     # Per-profile 0/1 segmentation flags (share one 0-1 colour group; 1 = filament/segment = high colour):
@@ -219,7 +218,7 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "segmentHeadOvershoot",                                               # startup phase
                  "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",       # body thinning \
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent
-                 "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentRuptures",  # rupture phase
+                 "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # rupture phase
                  "isNotFlat", "isSegment", "isLongSegment", "isContinuousZone",  # seg flags -> segFlags parent
                  "segmentShapeStatus", "segmentSection")),                            # debug: sortout / phase
     ("PLC", ALL_PLC_COLUMNS),
@@ -235,9 +234,9 @@ FEATURE_UI: dict[str, tuple[str, str]] = {
     "defectLength":             ("runs", "defect"),
     "segmentHeadOvershoot":     ("startup", "overshoot"),
     "bodyThinning":             ("body", "Thinning"),      # parent token -> expands to the thinning/steadiness members ("body" is the row label)
-    "segmentCriticalArea":      ("rupture", "critArea"),   # cross-section at the rupture start (segmentRuptures
+    "segmentCriticalArea":      ("rupture", "critArea"),   # cross-section at the rupture start
     "segmentCriticalWidth":     ("rupture", "critWidth"),  # outer width at the same rupture profile
-    "segmentRuptureLength":     ("rupture", "length"),     # dropped from the heat map -> read it off `sortout`)
+    "segmentRuptureLength":     ("rupture", "length"),     # (did it rupture at all? -> `sortout`, status 6)
     "segFlags":                 ("debug", "segFlags"),    # parent token -> expands to notFlat/isSeg/longSeg
     "segmentShapeStatus":       ("debug", "sortout"),     # per-segment sort-out reason (0-6)
     "segmentSection":           ("debug", "phase"),       # per-profile phase code (1/2/3)

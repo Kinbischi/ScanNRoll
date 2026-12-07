@@ -62,7 +62,6 @@ class profileData:
     segmentCriticalWidth: Optional[float] = None    # outer width at the rupture start / cliff top (mm; same profile as criticalArea)
     segmentRuptureLength: Optional[float] = None    # arc-length of the terminal rupture cliff (mm; short = abrupt)
     segmentHeadOvershoot: Optional[float] = None    # startup bulge height over the body level (%)
-    segmentRuptures: Optional[float] = None         # 1.0 if the segment ended in a rupture, else 0.0
     segmentSection: Optional[float] = None          # per-profile phase flag (1 body, 2 rupture, 3 peak; else NaN); heat-map debug
     segmentShapeStatus: Optional[float] = None       # per-segment sort-out reason for the shape analysis: 0 kept, 1 too short, 2 continuous filament, 3 degenerate, 4 tiny body, 5 high width change, 6 didn't rupture; heat-map debug
     maxSmoothedHeight: Optional[float] = None

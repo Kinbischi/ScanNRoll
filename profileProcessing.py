@@ -139,7 +139,7 @@ def main(key: str | None = None) -> None:
     # and the physical spacing, so it runs here alongside the other run-based measures. Analyses only
     # discrete segments (SEGMENT_SHAPE_MIN_LENGTH_MM <= length <= MAX_SEGMENT_LENGTH_MM).
     measure_segment_shape(profiles)    # -> segmentBody{Area,Width,Height}{Thinning,Steadiness}, segmentCriticalArea,
-                                       #    segmentRuptureLength, segmentHeadOvershoot, segmentRuptures, segmentSection
+                                       #    segmentRuptureLength, segmentHeadOvershoot, segmentSection
 
     # Provenance of the cache: which run it is and what it was built from (file attributes only).
     provenance = {"experiment": exp.key, "material": exp.material,

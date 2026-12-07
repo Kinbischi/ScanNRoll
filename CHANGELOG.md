@@ -165,6 +165,11 @@ This project does not yet use formal version numbers; changes accumulate under
   (Exp3Good2, a rupture right at the arrival); the May runs have no such step.
 
 ### Removed
+- **`segmentRuptures` removed** (the stored 0/1 "did this segment end in a rupture" field; `segmentShape.py`,
+  `profilePointsClass.py`, the heat-map display entry). No plot showed it any more; whether a segment ruptured is
+  still visible as `segmentShapeStatus` 6 ("didn't rupture"), and the rupture test itself is unchanged (it still
+  decides status 6 and where the rupture features are read). No reprocess needed: the loader skips the column the
+  existing caches still hold, and the next reprocess no longer writes it.
 - **Necking removed completely** (`segmentShape.py`: the neck detector `_detect_necks` / `_neck_marker` /
   `_run_neck_info` and the `NECK_*` constants; the stored per-profile `segmentNeck` marker; the heat-map `neck`
   button; the rates plot's `neckRate`). It did not work reliably. The last commit containing it is `5adf739`.

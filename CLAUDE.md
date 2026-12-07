@@ -50,9 +50,9 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   (`featurePlcTrends`), not stored.
 - **Segment shape** = how a segment's cross-section evolves along its length (`measure_segment_shape`):
   a startup bulge, a slight **body taper**, and usually an **abrupt end rupture**. Summarised per segment
-  by `segmentBodyThinning`/`segmentBodyThinningStability` (thinning), `segmentCriticalArea` +
-  `segmentRuptureLength` (rupture), `segmentHeadOvershoot` (startup), and the `segmentRuptures` 0/1 gate
-  — broadcast onto every profile of the segment like the volume/length aggregates.
+  by `segmentBody{Area,Width,Height}Thinning` (+ `…Steadiness`), `segmentCriticalArea` +
+  `segmentRuptureLength` (rupture) and `segmentHeadOvershoot` (startup) — broadcast onto every profile of the
+  segment like the volume/length aggregates; `segmentShapeStatus` says why a segment was left out (0 = kept).
 - **Registration** (currently dormant) = aligning overlapping left/centre/right
   profiles in `x` and joining them into one combined profile.
 

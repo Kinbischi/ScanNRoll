@@ -79,7 +79,7 @@ CONTINUOUS_CHANNELS: tuple[str, ...] = (
 
 # Per-segment shape features (measure_segment_shape): one value broadcast across a whole segment, like
 # segmentVolume/segmentLength. The rupture/critical ones are NaN on segments that ended thick. The three
-# body steadiness values and segmentRuptures are heat-map-only, so they are intentionally excluded here (the
+# body steadiness values are heat-map-only, so they are intentionally excluded here (the
 # 2D feature-vs-time / feature-vs-PLC plots stay focused on the thinning rates + rupture geometry).
 _SEGMENT_SHAPE_FEATURES = (
     "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",

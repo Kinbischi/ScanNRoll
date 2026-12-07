@@ -43,7 +43,6 @@ THE FEATURES (broadcast onto every profile of the segment, like segmentVolume; p
   - `segmentCriticalWidth` (mm)           widthOuter at rupture_start = the outer width at that same profile
                                           (the width analogue of segmentCriticalArea).
   - `segmentRuptureLength` (mm)           arc-length rupture_start .. end = the cliff length (short = snap).
-  - `segmentRuptures` (0/1)               did it rupture (gate above); its per-speed mean = the rupture rate.
   - `segmentSection` (1/2/3, else NaN)    per-profile DEBUG flag (varies within the segment): 1 body,
                                           2 rupture, 3 a small band around the overshoot peak; the start
                                           ramp + shoulder are NaN. Shows exactly the regions used above.
@@ -54,8 +53,7 @@ only for status 0 = KEPT, so weird segments drop out of the thinning plots but y
   4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
   5 high width change (outer width swings > `WIDTH_CHANGE_MAX_FRAC` of the body width across the body:
     turbulent/spreading, so the area taper misleads) | 6 didn't rupture (ended thick / truncated).
-  `segmentRuptures` is the exception — it stays set on every valid-body segment (even sorted-out ones) so the
-  rupture *rate* isn't lost. The sort-out is shape-analysis only; length/volume/defect keep every segment.
+  The sort-out is shape-analysis only; length/volume/defect keep every segment.
 
 WHY THESE CHOICES (validated on 120 real Exp1 segments):
   - The body is the *actual* plateau (band-based), not a fixed 25-75 % window: the fixed window mis-samples
@@ -122,7 +120,7 @@ _SEGMENT_SHAPE_FIELDS = ("segmentBodyAreaThinning", "segmentBodyAreaSteadiness",
                          "segmentBodyWidthThinning", "segmentBodyWidthSteadiness",
                          "segmentBodyHeightThinning", "segmentBodyHeightSteadiness",
                          "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",
-                         "segmentHeadOvershoot", "segmentRuptures")
+                         "segmentHeadOvershoot")
 
 def _median_smooth(y: np.ndarray, window: int) -> np.ndarray:
     """Centred nan-aware median filter (window in samples): each output is the median of the finite
@@ -209,15 +207,12 @@ def _thinning_pair(sig: np.ndarray, s: np.ndarray, idx: np.ndarray, level: float
     return thin, (float(r) if np.isfinite(r) else np.nan)
 
 def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.ndarray
-                          ) -> "tuple[float, float | None, dict | None, np.ndarray | None]":
+                          ) -> "tuple[float, dict | None, np.ndarray | None]":
     """Compute the per-segment shape features (and sort-out status) from the smoothed area signal A(s),
     outer-width signal W(s) and height signal H(s) (arc-length s in mm). Returns:
 
     - `status`: a `segmentShapeStatus` code (`_STATUS_*`) — 0 kept, else the reason it was sorted out of
       the shape analysis (3 degenerate, 4 tiny body, 5 high width change, 6 didn't rupture).
-    - `ruptures_flag`: 1.0/0.0 (the rupture gate) when a valid body level exists, else None. Set on every
-      valid-body segment (even sorted-out ones) so the rupture *rate* is preserved; None only when the
-      segment is too degenerate to even establish a body level.
     - `values`: the thinning/shape features (physical units) — the area/width/height thinning + steadiness
       pairs, the overshoot and the two rupture features — only for a KEPT segment, else None.
     - `sections`: the per-profile `segmentSection` phase code array — only for a KEPT segment, else None.
@@ -233,19 +228,18 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     L = float(s[-1])
     finite = np.isfinite(A)
     if L <= 0 or finite.sum() < 5:
-        return _STATUS_DEGENERATE, None, None, None
+        return _STATUS_DEGENERATE, None, None
     blo, bhi = SEGMENT_BODYLEVEL_WINDOW
     bmask = (s >= blo * L) & (s <= bhi * L) & finite
     body = float(np.median(A[bmask])) if bmask.any() else np.nan
     if not np.isfinite(body) or body <= 0:
-        return _STATUS_DEGENERATE, None, None, None
+        return _STATUS_DEGENERATE, None, None
     band = SEGMENT_BODY_BAND * body
 
     # rupture gate + cliff top (needed before the body, since the body ends where the plateau meets the cliff)
     etail = finite & (s >= L - SEGMENT_END_SPAN_MM)
     end_level = float(np.median(A[etail])) if etail.any() else np.nan
     ruptures = bool(np.isfinite(end_level) and end_level < RUPTURE_GATE_FRAC * body)
-    ruptures_flag = 1.0 if ruptures else 0.0    # the rupture gate: valid once a body level exists
     rupture_start = _rupture_start(s, A) if ruptures else None
 
     # body plateau = within the band, from body_start (ramp settles in) to body_end, held back at least
@@ -259,22 +253,22 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
         inband = region[finite[region] & (np.abs(A[region] - body) <= band) & (s[region] <= end_bound)]
         body_end = int(inband[-1]) if inband.size else body_start
     if body_start is None or body_end is None or body_end <= body_start:
-        return _STATUS_DEGENERATE, ruptures_flag, None, None
+        return _STATUS_DEGENERATE, None, None
     idx = np.arange(body_start, body_end + 1)
     idx = idx[finite[idx]]
     if idx.size < 5:
-        return _STATUS_DEGENERATE, ruptures_flag, None, None
+        return _STATUS_DEGENERATE, None, None
 
     # --- weird-segment sort-out (priority: tiny body -> high width change -> didn't rupture) ---
     if float(s[body_end] - s[body_start]) < MIN_BODY_LENGTH_MM:
-        return _STATUS_TINY_BODY, ruptures_flag, None, None       # plateau too short -> unreliable taper
+        return _STATUS_TINY_BODY, None, None       # plateau too short -> unreliable taper
     w_body = W[idx][np.isfinite(W[idx])]
     if w_body.size >= 2:
         w_med = float(np.median(w_body))
         if w_med > 0 and (w_body.max() - w_body.min()) / w_med > WIDTH_CHANGE_MAX_FRAC:
-            return _STATUS_HIGH_WIDTH, ruptures_flag, None, None  # turbulent / spreading width over the body
+            return _STATUS_HIGH_WIDTH, None, None  # turbulent / spreading width over the body
     if not ruptures:
-        return _STATUS_NO_RUPTURE, ruptures_flag, None, None      # ended thick (truncated), not a real segment life
+        return _STATUS_NO_RUPTURE, None, None      # ended thick (truncated), not a real segment life
 
     # --- KEPT: compute the thinning family (area/width/height) + rupture + overshoot + the section flag ---
     out: dict[str, float] = {}
@@ -309,7 +303,7 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
         sections[rupture_start:] = _SECTION_RUPTURE
     if peak is not None:  # small band so it survives heat-map decimation; clamped to the start ramp
         sections[max(0, peak - PEAK_MARK_HALFWIDTH): min(body_start, peak + PEAK_MARK_HALFWIDTH + 1)] = _SECTION_PEAK
-    return _STATUS_KEPT, ruptures_flag, out, sections
+    return _STATUS_KEPT, out, sections
 
 def measure_segment_shape(profiles: list[profileData]) -> None:
     """Per-segment shape features (thinning / startup / rupture), broadcast onto every profile of the
@@ -317,9 +311,8 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     areaShoelace (smoothed).
 
     Every `isSegment` run gets a `segmentShapeStatus` code (0 kept, 1-6 = sorted out of the shape analysis;
-    see the module constants). A sorted-out segment keeps `segmentRuptures` (the rupture gate, so the
-    rupture *rate* survives) but its thinning/shape features + `segmentSection` stay None, so it drops
-    out of the thinning plots while the status records why. Only the shape analysis is gated this way —
+    see the module constants). On a sorted-out segment the thinning/shape features + `segmentSection` stay
+    None, so it drops out of the thinning plots while the status records why. Only the shape analysis is gated this way —
     `segmentLength` / `segmentVolume` / `defectLength` still cover every run.
 
     Sets on each segment profile (None off-segment or on a sorted-out segment; NaN where a phase is
@@ -332,7 +325,6 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     - `segmentCriticalWidth` (mm)        outer width at the rupture cliff top (same profile as criticalArea)
     - `segmentRuptureLength` (mm)        arc-length of the terminal cliff (short = abrupt snap)
     - `segmentHeadOvershoot` (%)         the start ramp's peak, over the body level ("wider at the start")
-    - `segmentRuptures` (0/1)            whether the segment ended in a rupture (set on every valid-body run)
     - `segmentSection` (1/2/3, else NaN) per-profile phase flag for the heat map: 1 body, 2 rupture,
                                          3 the overshoot-peak band; the start ramp + shoulder are NaN
     - `segmentShapeStatus` (0-6)         per-segment sort-out reason (heat-map debug): 0 kept, 1 too short,
@@ -359,18 +351,16 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
         L_mm = float(s_mm[-1])
         # Length gate first (a run outside the discrete-segment band is sorted out before any taper fitting).
         if L_mm < SEGMENT_SHAPE_MIN_LENGTH_MM:
-            status, ruptures_flag, values, sections = _STATUS_TOO_SHORT, None, None, None
+            status, values, sections = _STATUS_TOO_SHORT, None, None
         elif L_mm > MAX_SEGMENT_LENGTH_MM:
-            status, ruptures_flag, values, sections = _STATUS_CONTINUOUS, None, None, None
+            status, values, sections = _STATUS_CONTINUOUS, None, None
         else:
             A = _median_smooth(area[run], SEGMENT_SHAPE_SMOOTH)
             W = _median_smooth(width[run], SEGMENT_SHAPE_SMOOTH)
             H = _median_smooth(height[run], SEGMENT_SHAPE_SMOOTH)
-            status, ruptures_flag, values, sections = _segment_shape_values(s_mm, A, W, H)
+            status, values, sections = _segment_shape_values(s_mm, A, W, H)
         for local_i, i in enumerate(run):
             profiles[i].segmentShapeStatus = float(status)         # sort-out reason (broadcast per segment)
-            if ruptures_flag is not None:
-                profiles[i].segmentRuptures = float(ruptures_flag)  # rupture gate: kept even when sorted out
             if values is not None and sections is not None:         # KEPT: broadcast the shape features + phase
                 profiles[i].segmentSection = float(sections[local_i])
                 for f, v in values.items():

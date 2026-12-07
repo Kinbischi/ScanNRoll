@@ -44,7 +44,7 @@ POINT_STEP = 2     # draw every Nth point
 VOXEL_SIZE = 10    # keep one point per cube of this edge (profile units, 0.01 mm; None = off) — see plottingClass
 
 # Per-segment shape features for the 2D stepwise plot (thinning / rupture / startup; one value per segment)
-# — compared per speed level. The body steadiness values + segmentRuptures are heat-map-only (see
+# — compared per speed level. The body steadiness values are heat-map-only (see
 # HEATMAP_FEATURES), so they are excluded here; the stepwise plot focuses on the thinning rates + geometry.
 SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                           "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",
@@ -65,7 +65,7 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
                     "segmentVolume", "segmentLength", "defectLength", "segmentHeadOvershoot",
                     "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                     "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",
-                    "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # segmentRuptures -> read off segmentShapeStatus
+                    "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # did it rupture? -> segmentShapeStatus 6
                     "isNotFlat", "isSegment", "isLongSegment", "isContinuousZone",
                     "segmentShapeStatus", "segmentSection")
 
