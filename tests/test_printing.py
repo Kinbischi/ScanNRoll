@@ -66,12 +66,11 @@ def test_a_plateau_whose_bead_mostly_never_reaches_the_sensor_is_still_a_level()
     assert np.all(deposition_levels(profiles)[slow] == 0.07)
 
 
-def test_profiles_without_a_deposition_reading_have_no_deposition_level() -> None:
-    profiles = _run(lambda t: 0.1, 30.0)
-    unknown = np.array([p.rollerbandSpeed is None for p in profiles])
-    assert unknown.any() and not unknown.all()   # the first 5 s: laid down before the log began
-    levels = deposition_levels(profiles)
-    assert np.all(np.isnan(levels[unknown])) and np.all(levels[~unknown] == 0.1)
+def test_profiles_laid_down_before_the_log_began_are_not_kept() -> None:
+    profiles = _run(lambda t: 0.1, 30.0)   # scanned from 0 s; 0.5 m at 0.1 m/s = laid down 5 s before the scan
+    first_scan = min(p.arrivalTime for p in profiles)
+    assert 4.9 < first_scan < 5.1 and all(p.rollerbandSpeed == 0.1 for p in profiles)
+    assert np.all(deposition_levels(profiles) == 0.1)
 
 
 def test_levels_go_by_the_speed_at_deposition_and_the_pump_off_tail_is_no_print() -> None:

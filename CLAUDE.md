@@ -38,7 +38,8 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   physical inter-profile spacing from `rollerbandSpeedAtScan`).
 - **PLC data = the machine state at deposition.** The sensor sits 0.5 m of belt downstream of the nozzle, so
   every PLC channel on a profile (`rollerbandSpeed`, `mortarPumpFlow`, pressures, …) is read when its
-  cross-section left the nozzle — what shaped it (`plcData.join_plc_to_profiles`). The one scan-time value is
+  cross-section left the nozzle — what shaped it (`plcData.join_plc_to_profiles`; a profile laid down before the
+  log began has no machine state and is not kept). The one scan-time value is
   `rollerbandSpeedAtScan`: geometry only (the spacing between profiles), never offered in a plot. Checked
   against the data with `python profileProcessing.py --check-alignment <keys>`.
 - **Continuous zone vs breaking zone** = whether a stretch was printed as continuous filament (an occasional
@@ -81,7 +82,6 @@ Python/
 ├── featureComparison.py                  # ACTIVE  matplotlib 2D feature-vs-time comparison plot
 ├── featurePlcTrends.py                   # ACTIVE  matplotlib 2D feature-vs-PLC correlation plot (two cells: stepwise box/violin, continuous density+trend)
 ├── featureProportion.py                  # ACTIVE  matplotlib 2D per-segment proportionality scatter (product-of-powers axes, y=k·x + log-log exponent)
-├── exportSegmentAreas.py                 # ACTIVE  export each KEPT segment's areaShoelace series (+capture time) to CSV, one file per belt speed
 ├── printPathFromObj.py                   # SIDE PROJECT (experimental, standalone)  reconstruct print path from a Rhino OBJ mesh + clad it with profiles (numpy+pyvista; off the pipeline)
 ├── VideoEditing/zoomInsert/              # SIDE PROJECT (video editing)  zoom insert + smoother effects for the presentation video (see VideoEditing/README.md; videos + work/ git-ignored)
 ├── VideoEditing/profileArea2D/           # SIDE PROJECT (video editing, separate)  standalone 2D clip: one profile's cross-section area varying without breaking (see its README; videos git-ignored)

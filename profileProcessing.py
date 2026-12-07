@@ -106,16 +106,21 @@ def main(key: str | None = None) -> None:
     _check_plc_offset(profiles, plc, exp)  # on the raw heights, before levelling
     profiles, level_angle, level_offset = process_profiles(profiles)
 
-    # Join the machine PLC log by timestamp. This drops profiles outside the mutual overlap;
-    # record the surviving raw index span (a contiguous head/tail trim, arrival_time being
-    # monotonic) so dataAnalysis can load the matching raw slice for the overlay cell.
-    covered =[i for i, p in enumerate(profiles)
+    # Join the machine PLC log by timestamp. This keeps only the profiles the log covers — scanned inside it and
+    # laid down after it began; record the surviving raw index span (a contiguous head/tail trim, arrival_time
+    # being monotonic) so dataAnalysis can load the matching raw slice for the overlay cell.
+    covered = [i for i, p in enumerate(profiles)
                if p.arrivalTime is not None and plc.time[0] <= p.arrivalTime <= plc.time[-1]]
     if not covered:
         raise ValueError("No profiles overlap the PLC log time window")
-    raw_start, raw_end = start + covered[0], start + covered[-1] + 1
+    scanned = profiles
     profiles = join_plc_to_profiles(profiles, plc)
-    assert raw_end - raw_start == len(profiles), "PLC coverage is not a contiguous profile block"
+    if not profiles:
+        raise ValueError("No profile was laid down inside the PLC log time window")
+    first = covered[-1] + 1 - len(profiles)  # those laid down before the log began are the first ones scanned
+    assert profiles[0] is scanned[first] and profiles[-1] is scanned[covered[-1]], \
+        "PLC coverage is not a contiguous profile block"
+    raw_start, raw_end = start + first, start + covered[-1] + 1
 
     # Clean the segment/defect run structure before measuring it: bridge sub-5 mm floor gaps and drop
     # sub-10 mm filament blips from the noisy per-profile categorisation. Needs physical distances

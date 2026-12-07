@@ -211,21 +211,23 @@ def deposition_sample_indices(plc: PlcLog, scan_times: np.ndarray, distance_m: f
 
 def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
                          nozzle_to_sensor_m: float = NOZZLE_TO_SENSOR_DISTANCE_M) -> list[profileData]:
-    """Attach to each profile the machine state when its cross-section was DEPOSITED; drop profiles outside the
-    overlap of the two streams.
-
-    Restricts to the mutual time overlap of the two streams (either may start first / stop last): keeps only
-    profiles whose ``arrivalTime`` falls inside `[plc.time[0], plc.time[-1]]`. Profiles must already carry
-    ``arrivalTime`` (mapped from the raw sensor ``arrival_time`` in `load_profiles`); any without it is dropped.
-    Returns the kept profiles (a contiguous slice when ``arrivalTime`` is monotonic, as it is for a single
-    capture).
+    """Attach to each profile the machine state when its cross-section was DEPOSITED; keep only profiles the PLC
+    log covers.
 
     The sensor's laser line is `nozzle_to_sensor_m` of belt travel downstream of the nozzle, so every
     `PLC_COLUMNS` field gets the PLC sample in force when the scanned cross-section left the nozzle
     (`deposition_sample_indices`) — the machine state that shaped it — and ``depositionTime`` that sample's time
-    (on the profile clock). All stay None where the log does not reach back that far (the first profiles of a
-    run). One value is read at the SCAN instead: ``rollerbandSpeedAtScan``, the belt speed of the PLC sample
-    nearest the scan — it spaces the profiles along the belt (geometry only).
+    (on the profile clock). One value is read at the SCAN instead: ``rollerbandSpeedAtScan``, the belt speed of
+    the PLC sample nearest the scan — it spaces the profiles along the belt (geometry only).
+
+    A profile is kept only if the log covers both moments: its scan (``arrivalTime`` inside
+    `[plc.time[0], plc.time[-1]]`) and its deposition. A cross-section laid down before the log began (the
+    first `nozzle_to_sensor_m` of belt after the log starts, when the capture started less than that before)
+    has no recorded machine state, so it is dropped like a profile scanned outside the log. Profiles must
+    already carry ``arrivalTime`` (mapped from the raw sensor ``arrival_time`` in `load_profiles`); any without
+    it is dropped. Returns the kept profiles — a contiguous slice when ``arrivalTime`` is monotonic, as it is for
+    a single capture (the belt position grows with time, so the cross-sections laid down before the log began
+    are the first ones scanned).
     """
     if len(plc) == 0:
         raise ValueError("PLC log is empty")
@@ -242,19 +244,23 @@ def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
         at_scan.append(_nearest_index(plc.time, t))
         kept.append(p)
 
-    # machine state when each kept cross-section left the nozzle (the belt carried it to the sensor since)
+    # machine state when each cross-section left the nozzle (the belt carried it to the sensor since)
     scan_times = np.array([float(p.arrivalTime) for p in kept])
     deposited = deposition_sample_indices(plc, scan_times, nozzle_to_sensor_m)
     speed = plc.channels[SPEED_CHANNEL]
+    joined: list[profileData] = []
     for p, j, i in zip(kept, at_scan, deposited):
+        if i < 0:
+            continue  # laid down before the log began: no machine state to go with it
         p.rollerbandSpeedAtScan = float(speed[j])
-        p.depositionTime = float(plc.time[i]) if i >= 0 else None
+        p.depositionTime = float(plc.time[i])
         for name in PLC_COLUMNS:
-            setattr(p, name, float(plc.channels[name][i]) if i >= 0 else None)
+            setattr(p, name, float(plc.channels[name][i]))
+        joined.append(p)
 
-    logger.info("Joined PLC to profiles: kept %d, dropped %d outside overlap; %d deposited before the log began",
-                len(kept), len(profiles) - len(kept), int(np.sum(deposited < 0)))
-    return kept
+    logger.info("Joined PLC to profiles: kept %d; dropped %d scanned outside the log and %d laid down before it "
+                "began", len(joined), len(profiles) - len(kept), len(kept) - len(joined))
+    return joined
 
 
 def _rolling_median(values: np.ndarray, window: int) -> np.ndarray:
@@ -315,8 +321,9 @@ def estimate_nozzle_distance(profiles: list[profileData]) -> list[tuple[float, f
     (area ~ flow / speed). The arrival is where the filament area — filtered with a rolling upper quartile, so
     rupture cliffs and thin segment ends are ignored — first passes halfway from the old to the new level and
     stays there for `ALIGN_CONFIRM_S`; the distance = (arrival - T) x v1. A step counts only if both speeds are
-    held long enough around it to measure (old: `ALIGN_LEVEL_WINDOW_S` plus the nominal distance of travel; new:
-    `ALIGN_MAX_DISTANCE_M` of travel plus `ALIGN_LEVEL_WINDOW_S`), the bead is mostly continuous on both sides
+    held long enough around it to measure (old: `ALIGN_LEVEL_WINDOW_S` plus the nominal distance of travel, as
+    far as the capture reaches back — its old window must lie inside it; new: `ALIGN_MAX_DISTANCE_M` of travel
+    plus `ALIGN_LEVEL_WINDOW_S`), the bead is mostly continuous on both sides
     (`ALIGN_MIN_FILL`) and its area changes by at least `ALIGN_MIN_AREA_CHANGE`. Depends on the clock offset too:
     a log that is off by dt moves the result by v1 x dt.
 
@@ -342,7 +349,9 @@ def estimate_nozzle_distance(profiles: list[profileData]) -> list[tuple[float, f
         reach = step + ALIGN_MAX_DISTANCE_M / v1   # the new bead has arrived by here
         last = reach + ALIGN_LEVEL_WINDOW_S
         held = (t >= first) & (t <= last)
-        if t[0] > first or t[-1] < last or not np.all(v[held & (t < step)] == v0) or not np.all(v[held & (t >= step)] == v1):
+        # the old window must lie inside the capture (its bead may have been laid before the first profile kept)
+        if (t[0] > step - ALIGN_LEVEL_WINDOW_S or t[-1] < last
+                or not np.all(v[held & (t < step)] == v0) or not np.all(v[held & (t >= step)] == v1)):
             continue  # not held long enough on both sides to measure
         old = area[(t >= step - ALIGN_LEVEL_WINDOW_S) & (t < step)]
         new = area[(t > reach) & (t <= last)]

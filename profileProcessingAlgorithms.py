@@ -272,7 +272,8 @@ def printing_mask(profiles: list[profileData], idle_speed: float = IDLE_SPEED) -
       standing belt shows the same cross-section again and again;
     - the mortar pump was running when the cross-section was deposited (`mortarPumpFlow`, read at deposition,
       above `PUMP_OFF_FLOW`) — what leaves the nozzle after pump-off is the run-out tail, not a printed bead.
-      A cross-section whose pump state is unknown (laid down before the PLC log began) counts as printed.
+      A cross-section whose pump state is unknown counts as printed (the PLC join keeps no such profile; this
+      covers lists that were not joined).
     """
     moving = np.array([p.rollerbandSpeedAtScan is not None and p.rollerbandSpeedAtScan != idle_speed
                        for p in profiles], bool)

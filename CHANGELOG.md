@@ -127,12 +127,11 @@ This project does not yet use formal version numbers; changes accumulate under
   plot. Audit of every use of the scan-time speed: kept where it is geometry — `profile_advance_distances` (and
   through it lengths, volumes, the 1 m windows, the break pieces, the shape arc-length, the 3D layouts incl. the
   video scripts), "belt moving at the scan" in `printing_mask`, the scan readings of `deposition_levels`;
-  changed where it was not — `exportSegmentAreas` grouped the segments by the scan-time speed (now the speed at
-  deposition), `extrusionSpeed` / `drawRatio` / `pipePressureDifference` and the stepwise channels other than
+  changed where it was not — `exportSegmentAreas` grouped the segments by the scan-time speed (the script is now
+  removed, see below), `extrusionSpeed` / `drawRatio` / `pipePressureDifference` and the stepwise channels other than
   the belt speed were scan-time (now deposition, their levels judged on the deposition clock). The plots no
   longer offer the speed twice (stepwise x, proportionality subject); `regressionCheck` re-baselined. A profile
-  laid down before the log began (the first 0.5 m of a run, 0–2,772 per run) now has no PLC values at all
-  instead of scan-time ones. Checked on all ten reprocessed caches against a snapshot taken before: every field
+  laid down before the log began has no recorded machine state and is no longer kept (see the next entry). Checked on all ten reprocessed caches against a snapshot taken before: every field
   equal except the intended changes — `rollerbandSpeedAtScan` / `rollerbandSpeed` / `mortarPumpFlow` hold exactly
   the old `rollerbandSpeed` / `depositionSpeed` / `depositionPumpFlow`, `depositionTime` unchanged, the other
   channels re-read, the shape features changed in exactly the predicted segments (necking removal: 2 / 5 / 8 in
@@ -141,6 +140,22 @@ This project does not yet use formal version numbers; changes accumulate under
   shape features lose the two segments the neck rule had kept. `regressionCheck` baseline re-saved.
   `--check-alignment` on the ten runs: nine OK; Exp3Good1 CHECK — its belt-stop estimate is unstable (656.0 s on
   the raw data, 664.1 s on the cache; see TODO), while its bead delay (0.49 m) supports the 659 s used.
+- **Profiles laid down before the PLC log began are dropped in the join** (`plcData.join_plc_to_profiles`;
+  `profileProcessing.main` records the shorter raw span). Nothing recorded the machine state that shaped them,
+  so no feature is computed on them — one rule for every run, like the existing trim of profiles scanned
+  outside the log. It is the first 0.5 m of belt after the log starts: 0.5 m in eight runs (MayExp1 2,772,
+  MayExp2 / MayExp3 1,848, Exp2Good1 1,193, Exp3Good1 1,197, Exp3Good2 1,196, Exp3Good3Inverse 379 profiles),
+  0.11 m in Exp1Good (254), none in Exp1Ok / Exp2Good2 (their logs began early enough). They were already out
+  of every per-speed statistic (no speed level); what changes is the first segment or gap where the cut falls
+  inside it (shorter length / volume — in Exp2Good1 the 4 m continuous filament loses its first 0.5 m) and the
+  first 0.5 m of the heat map / time plot. Checked on all ten reprocessed caches, profile by profile against the
+  caches before: exactly the expected profiles dropped, and otherwise only the length / volume of the segment or
+  gap the cut falls into (and the first profile's slice volume) changed — shape features, flags and zones are
+  identical. May Exp1's plot numbers: identical on the belt speed and the draw ratio; 12 break values on the
+  constant channels (mixing speed, pumps) move in the fifth decimal (the run's one stretch on them starts 0.5 m
+  later, so its pieces are cut slightly differently). `regressionCheck` baseline re-saved. The bead-delay check
+  now needs only its old window inside the capture (the belt speed before it is in the log), so the early
+  0.07 -> 0.10 m/s steps stay measurable.
 - **`python profileProcessing.py --check-alignment <keys>`: both corrections of the join checked against the
   data** — per processed run, the day's clock offset against the run's own belt-stop estimate and the 0.5 m
   nozzle → sensor distance against what its clean speed steps imply (`plcData.estimate_nozzle_distance`: the
@@ -163,6 +178,10 @@ This project does not yet use formal version numbers; changes accumulate under
   `ruptureFraction` (the share of 50–600 mm segments per speed that end thin; dropped — the per-segment gate
   `segmentRuptures` stays). Its tests moved to the stepwise plot: pooling across runs, break pieces only on held
   speeds, levels by the deposition speed, per-run vs per-material counts.
+- **`exportSegmentAreas.py` removed.** A one-off export (2026-08, May Exp1 only): each kept segment's
+  `areaShoelace` series as CSV, one file per belt speed. Nothing imported it. The CSVs it wrote stay in the
+  git-ignored `SegmentAreaCsv/` folder (the ignore entry stays with them); the script is in git history
+  (`9f3e7b1`).
 - **`isSpeedTransition` removed** (the `profileData` property, its heat-map button `speedTrans`). It only marked
   where the scan-time and the deposition-time belt speed differ; no calculation used it. No stored data changes.
 

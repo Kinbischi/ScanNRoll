@@ -77,10 +77,6 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       loaded at once, a table-shaped (one array per field) representation for the 2D plots would be the
       next step.
 
-- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median belt speed per segment — at deposition
-      since 2026-12 — rounded to 2 decimals, idle not excluded; a segment spanning two speeds goes to the
-      majority). Move it to `channel_levels` + `printing_mask` (and drop segments on two levels, like the
-      stepwise plot) when it is made run-aware.
 - [ ] **Channels other than the belt speed are judged by the part of a plateau that was scanned.**
       `channel_levels` judges them on their `depositionTime` alone, so a plateau whose last bead never reached
       the sensor counts with its scanned part only (the belt speed is judged on the merged scan + deposition
@@ -146,9 +142,6 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [ ] **`count_profiles` with a sensor filter scans every group's attributes** (~11 s on a 73,600-profile
       capture) and `load_profiles` scans them again. Fine for now; return the count from the load if the
       double scan becomes annoying.
-- [ ] **`exportSegmentAreas.py` still exports the May Exp1 run** (it defaults to the fixed
-      `datasetConfig.PROCESSED_FILE` alias) into one shared `SegmentAreaCsv/` folder. Make it take a run
-      key and write per-run output so runs cannot overwrite each other.
 - [ ] **Confirm the May mix ratio.** The registry lists the May runs as water/clay 1.3 from the note
       "1.3 clay ratio to water" — the direction of that ratio is unconfirmed.
 - [ ] **`regressionCheck.py` covers one run and three plots.** It is kept as the standing baseline check

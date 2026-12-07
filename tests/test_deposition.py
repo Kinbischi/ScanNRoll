@@ -76,10 +76,8 @@ def test_join_reads_every_channel_at_the_deposition_and_only_the_spacing_at_the_
     plc = _log(lambda t: 0.1 if t < 30.0 else 0.2)
     plc.channels["mortarPumpFlow"][plc.time >= 28.0] = 0.0  # pump switched off at t = 28 s
     plc.channels["pressurePrintHead"] = plc.time.copy()       # a channel whose value says when it was read
-    early, plateau, transition, settled = join_plc_to_profiles(_profiles_at([2.0, 20.0, 31.0, 40.0]), plc)
-    assert early.rollerbandSpeedAtScan == 0.1                              # the spacing is known ...
-    assert early.depositionTime is None and early.rollerbandSpeed is None  # ... but it was laid before the log began
-    assert early.mortarPumpFlow is None and early.pressurePrintHead is None
+    plateau, transition, settled = join_plc_to_profiles(_profiles_at([2.0, 20.0, 31.0, 40.0]), plc)
+    # (the profile scanned at 2 s was laid down 3 s before the log began: no machine state, not kept)
     assert plateau.depositionTime == pytest.approx(15.0, abs=2 * DT)       # 0.5 m at 0.1 m/s = 5 s earlier
     assert transition.depositionTime == pytest.approx(27.0, abs=2 * DT)    # 0.2 m at 0.2 m/s + 0.3 m at 0.1 m/s
     assert (plateau.rollerbandSpeedAtScan, plateau.rollerbandSpeed) == (0.1, 0.1)
