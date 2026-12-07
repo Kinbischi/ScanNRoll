@@ -52,11 +52,11 @@ compare_features(processed, features=DEFAULT_FEATURES + ALL_PLC_COLUMNS,
 
 
 # %% 2D feature-vs-PLC (stepwise) — box/violin per level; toggle features, pick channel, median/mean   (needs a GUI backend)
-# Belt speed on x: depositionSpeed = when the bead was laid down (default); rollerbandSpeed = while it was scanned (to compare).
+# Every PLC channel is the machine state when the bead was laid down (0.5 m of belt before the sensor).
 from dataAnalysisSetup import PLC_FEATURES, load_runs, plot_feature_plc_trends
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "compare by" radio (material / run)
 plot_feature_plc_trends(processed, kind="stepwise", features=PLC_FEATURES,
-                        initial_feature="widthFlank", initial_channel="depositionSpeed", profile_step=5)
+                        initial_feature="widthFlank", initial_channel="rollerbandSpeed", profile_step=5)
 
 
 # %% 2D feature-vs-PLC (continuous) — hexbin density + trend; ANY subject on either axis   (needs a GUI backend)
@@ -68,11 +68,11 @@ plot_feature_plc_trends(processed, kind="continuous", features=DEFAULT_FEATURES,
 
 
 # %% 2D per-segment proportionality — one point per segment; build x/y each as a product of feature^power terms, fit y=k·x + log-log exponent
-# Default tests: depositionSpeed · segmentCriticalWidth  vs  segmentCriticalArea²  (change the term radios for any other relation)
+# Default tests: rollerbandSpeed · segmentCriticalWidth  vs  segmentCriticalArea²  (change the term radios for any other relation)
 from dataAnalysisSetup import load_runs, plot_feature_proportion
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "compare by" radio (material / run)
 plot_feature_proportion(processed, x_terms=(("segmentCriticalArea", 2.0),),
-                        y_terms=(("depositionSpeed", 1.0), ("segmentCriticalWidth", 1.0)))
+                        y_terms=(("rollerbandSpeed", 1.0), ("segmentCriticalWidth", 1.0)))
 
 
 # %% [TUNING — safe to delete] dial the floor/filament split live (shallow copies; pipeline untouched)

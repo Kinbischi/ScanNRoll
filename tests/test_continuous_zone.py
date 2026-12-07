@@ -16,7 +16,7 @@ def _run(pattern: list[tuple[bool, int]], key: str = "A", start_s: float = 0.0) 
     profiles = []
     for i, filament in enumerate(flags):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed, p.sensorTime, p.isSegment, p.experiment = 0.1, start_s + i / 100.0, bool(filament), key
+        p.rollerbandSpeedAtScan, p.sensorTime, p.isSegment, p.experiment = 0.1, start_s + i / 100.0, bool(filament), key
         profiles.append(p)
     return profiles
 

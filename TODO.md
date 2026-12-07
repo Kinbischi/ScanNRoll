@@ -77,17 +77,15 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       loaded at once, a table-shaped (one array per field) representation for the 2D plots would be the
       next step.
 
-- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median scan-time speed per segment, rounded
-      to 2 decimals, idle not excluded). Move it to the deposition speed + `channel_levels` +
-      `printing_mask` when it is made run-aware.
-- [ ] **The derived velocity channels still pair the bead with the scan-time machine state.**
-      `extrusionSpeed` and `drawRatio` (`profileData` properties) are computed from the scan-time
-      `rollerbandSpeed` and pump flows, so in the 0.5 m after a speed change they compare the bead with a belt
-      speed it was not laid down at.
-- [ ] **The other stepwise channels are still read at scan time.** `printHeadMixxingSpeed` and the two
-      viscotec pump flows are constant in every run so far, so it makes no difference yet. A run that steps
-      one of them needs the same treatment as the belt speed (`depositionTime` gives the moment a
-      cross-section left the nozzle; what was mixed in upstream acts even earlier).
+- [ ] **`exportSegmentAreas.py` has its own speed grouping** (median belt speed per segment — at deposition
+      since 2026-12 — rounded to 2 decimals, idle not excluded; a segment spanning two speeds goes to the
+      majority). Move it to `channel_levels` + `printing_mask` (and drop segments on two levels, like the
+      stepwise plot) when it is made run-aware.
+- [ ] **Channels other than the belt speed are judged by the part of a plateau that was scanned.**
+      `channel_levels` judges them on their `depositionTime` alone, so a plateau whose last bead never reached
+      the sensor counts with its scanned part only (the belt speed is judged on the merged scan + deposition
+      readings, `deposition_levels`). Matters only if a run ends shortly after stepping a pump or the mixing
+      speed; not the case in the ten runs.
 - [ ] **A plateau that began before a capture's first deposition reading is judged by its observed part.**
       `deposition_levels` knows the belt-speed log only from the first deposition reading to the last scan.
       If the speed changes within the first 5 s after that first reading, the material laid down before
@@ -101,14 +99,20 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       ~2 s low in May (562.2 s). Probably a difference in the PLC stop sequence between the two campaigns
       (the September logs show an explicit ramp-down) — worth confirming in the PLC program, because it
       decides whether the belt-stop estimate can be trusted on its own for a future day. Until then a new
-      day's offset should be checked with both the belt stops and the bead delay.
+      day's offset should be checked with both the belt stops and the bead delay
+      (`python profileProcessing.py --check-alignment <keys>`).
 - [ ] **Per-run spread of the belt-stop offset estimate on 2026-09-30.** Exp3Good1 (656.0 s) and Exp6_2
       (657.8 s) sit away from the day's 659.0 s median, Exp1Weird's estimate is far off, and Exp2Good2 has
       no belt stop to estimate from. The day's value is used for all of them; look at why if it matters.
-- [ ] **The bead-delay check is not in the code.** The nozzle-to-sensor distance implied by an offset was
-      measured with a one-off script (delay of the area change after a clear speed step × the new speed).
-      If offsets for further days are needed, turn it into a small function next to
-      `estimate_plc_offset_error`.
+      Exp3Good1's estimate is unstable: 656.0 s on the raw data (agreement 0.896, the lowest), 664.1 s on its
+      processed cache — so `--check-alignment` reports CHECK for it (2026-12-07), while its bead delay (0.49 m at
+      0.07 → 0.10 m/s) supports the 659 s used.
+- [ ] **The automatic bead-delay check finds no step in the May runs.** `estimate_nozzle_distance` times only
+      steps with continuous bead on both sides; May Exp1's only candidate (0.02 → 0.06 m/s) has a long gap
+      where the new bead is measured, and May Exp2 / Exp3 never step the belt. The hand measurement of
+      2026-11 (0.50 / 0.54 m) stands for May. In September only the first sweep step (0.07 → 0.10) qualifies:
+      0.47–0.49 m in three runs, 0.62 m in Exp3Good2 (a rupture right at the arrival of the new bead). A run
+      designed for the check would hold a slow speed, then step once while the bead is still continuous.
 - [ ] **Findings of the per-run look at the seven W/C 1.375 runs (2026-11-23; thresholds deliberately left
       unchanged — one shared set for all materials for now).** All seven process cleanly and look
       physically sensible (mean area × belt speed is 98–111 % of the pump flow on nearly every plateau; beads

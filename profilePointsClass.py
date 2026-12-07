@@ -73,6 +73,9 @@ class profileData:
     # --- Absolute time + PLC machine log, joined by timestamp (see plcData.join_plc_to_profiles) ---
     arrivalTime: Optional[float] = None        # capture-PC Unix timestamp (from raw sensor arrival_time)
     sensorTime: Optional[float] = None         # sensor clock (timestamp_sec+usec); low-jitter dt
+    # The PLC channels hold the machine state when this cross-section was DEPOSITED — what shaped it. The sensor
+    # sits downstream of the nozzle, so what it scans left the nozzle some belt travel earlier
+    # (`plcData.NOZZLE_TO_SENSOR_DISTANCE_M`). None where the PLC log does not reach back that far.
     mortarPumpFlow: Optional[float] = None
     pressurePipeEnd: Optional[float] = None
     pressurePipeStart: Optional[float] = None
@@ -83,14 +86,10 @@ class profileData:
     rollerbandSpeed: Optional[float] = None
     viscoPump1_VMAflow: Optional[float] = None
     viscoPump2_AcceleratorFlow: Optional[float] = None
-    # --- Machine state when this cross-section was DEPOSITED (see plcData.join_plc_to_profiles) ---
-    # The sensor sits downstream of the nozzle, so what it scans left the nozzle some belt travel earlier.
-    # The channels above are the machine state at SCAN time (rollerbandSpeed then gives the spacing between
-    # profiles); these are the moment the scanned material was laid down and the state then, which is what
-    # shaped it. None where the PLC log does not reach back that far.
     depositionTime: Optional[float] = None       # when this cross-section left the nozzle (Unix s, same clock as arrivalTime)
-    depositionSpeed: Optional[float] = None      # belt speed (m/s) at that moment
-    depositionPumpFlow: Optional[float] = None   # mortar pump flow (L/min) at that moment
+    # The one scan-time value: the belt speed while this profile was SCANNED. Geometry only — it is what spaces
+    # the profiles along the belt (`profile_advance_distances`) and tells a standing belt; never offered in a plot.
+    rollerbandSpeedAtScan: Optional[float] = None
 
     # --- Which run this profile belongs to: tags set when a run is loaded for analysis, NOT stored in the cache ---
     # They let several runs be handled as one list: a change of `experiment` from one profile to the next

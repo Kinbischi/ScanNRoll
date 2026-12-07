@@ -5,7 +5,7 @@ Synthetic profiles only — no data folder, sensor or display needed.
 import numpy as np
 import pytest
 
-from plcData import ALL_PLC_COLUMNS, DEPOSITION_COLUMNS, DERIVED_PLC_COLUMNS, PLC_COLUMNS, PLC_GROUPS
+from plcData import ALL_PLC_COLUMNS, DERIVED_PLC_COLUMNS, PLC_COLUMNS, PLC_GROUPS
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import channel_levels
 
@@ -23,7 +23,7 @@ def _profile(belt: "float | None", pump: "float | None", visco1: float = 0.0) ->
 
 def test_every_channel_is_offered_once_in_its_group() -> None:
     assert len(ALL_PLC_COLUMNS) == len(set(ALL_PLC_COLUMNS))
-    assert set(ALL_PLC_COLUMNS) == set(PLC_COLUMNS) | set(DEPOSITION_COLUMNS) | set(DERIVED_PLC_COLUMNS)
+    assert set(ALL_PLC_COLUMNS) == set(PLC_COLUMNS) | set(DERIVED_PLC_COLUMNS)
     assert [name for name, _ in PLC_GROUPS][0] == "speed" and "drawRatio" in PLC_GROUPS[0][1]
 
 
@@ -43,7 +43,8 @@ def test_draw_ratio_levels_follow_the_held_belt_speeds() -> None:
     profiles = []
     for i, v in enumerate(speeds):
         p = _profile(float(v), PUMP_L_PER_MIN)
-        p.sensorTime = i / RATE_HZ
+        p.rollerbandSpeedAtScan = float(v)                  # a sensor right at the nozzle: scan = deposition
+        p.sensorTime = p.arrivalTime = p.depositionTime = i / RATE_HZ
         profiles.append(p)
     levels = channel_levels(profiles, "drawRatio")
     assert np.all(levels[:2000] == round(0.1 / EXTRUSION_M_S, 2))

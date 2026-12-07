@@ -2,11 +2,9 @@
 
 Correlates per-profile geometry features and PLC machine-log channels. The plot is built for one
 channel family at a time via the `kind` argument, so `dataAnalysis.py` opens it as two cells:
-- `kind="stepwise"` — a discrete/setpoint channel on x (the belt speed, `printHeadMixxingSpeed`, the
-  two viscotec pumps): the feature is aggregated **per level** as a box or a violin. The belt speed is
-  offered twice: `depositionSpeed` (default — the speed the cross-section was laid down at, which is what
-  shaped it) and `rollerbandSpeed` (the speed while it was scanned; the sensor sits ~0.5 m downstream of the
-  nozzle, so right after a speed change it still shows material of the previous speed).
+- `kind="stepwise"` — a discrete/setpoint channel on x (the belt speed, the draw ratio, `printHeadMixxingSpeed`,
+  the two viscotec pumps): the feature is aggregated **per level** as a box or a violin. Every channel is the
+  machine state when the cross-section was laid down (what shaped it; see `plcData.join_plc_to_profiles`).
 - `kind="continuous"` — a **hexbin density + trend line**, with **any subject on either axis**: a shared
   pool of all features + channels feeds both a single-select x-picker and a multi-select y-panel, so you
   can plot feature-vs-channel, channel-vs-channel, or feature-vs-feature (e.g. torque vs pressure).
@@ -58,7 +56,7 @@ from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_co
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
-    DEPOSITION_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, capture_ids,
+    BELT_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, _contiguous_runs, _segment_mask, capture_ids,
     channel_levels, filament_span, printing_mask, profile_advance_distances,
 )
 from profilePointsClass import profileData
@@ -71,12 +69,9 @@ CLIP_PERCENTILE = (1.0, 99.0)  # robust range mapped to 0-1 for the normalised m
 # The two channel families, each opened as its own cell via `kind`. mortarPumpFlow (binary) and
 # rollerbandHeight (constant here) are intentionally omitted. Constant channels (e.g. the viscotec
 # pumps at 0 in the current dataset) are still shown — see the force-show note in __init__.
-# The belt speed comes first as depositionSpeed (when the cross-section was laid down), then as
-# rollerbandSpeed (while it was scanned) — the same speed, read at two moments, for comparison — then the
-# draw ratio (belt speed / extrusion speed).
+# The belt speed first, then the draw ratio (belt speed / extrusion speed).
 STEPWISE_CHANNELS: tuple[str, ...] = (
-    "depositionSpeed", "rollerbandSpeed", "drawRatio", "printHeadMixxingSpeed", "viscoPump1_VMAflow",
-    "viscoPump2_AcceleratorFlow",
+    "rollerbandSpeed", "drawRatio", "printHeadMixxingSpeed", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow",
 )
 CONTINUOUS_CHANNELS: tuple[str, ...] = (
     "pressurePrintHead", "printHeadTorque", "pressurePipeEnd", "pressurePipeStart",
@@ -167,7 +162,7 @@ class FeaturePlcPlot:
         printing = printing_mask(profiles, idle_speed)
         keep = np.flatnonzero(printing)
         if keep.size == 0:
-            raise ValueError("no printing profiles (belt idle, pump off or rollerbandSpeed missing everywhere)")
+            raise ValueError("no printing profiles (belt idle, pump off or rollerbandSpeedAtScan missing everywhere)")
         keep = keep[::profile_step]
         profs = [profiles[int(i)] for i in keep]
 
@@ -273,7 +268,7 @@ class FeaturePlcPlot:
         self._full_break = _break_starts(seg, capture)
         self._full_span = filament_span(seg, printing, capture)
         self._full_dist_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
-        self._full_dep_speed = _feature_values(profiles, DEPOSITION_SPEED)
+        self._full_dep_speed = _feature_values(profiles, BELT_SPEED)  # read at deposition
         self._pieces: dict[str, list] = {}
         # per-run normalisation scale for the run features (values within the length cutoff; break features:
         # their pieces on the initial channel)
@@ -1155,11 +1150,11 @@ def plot_feature_plc_trends(profiles: list[profileData], kind: str,
     deposition). In the stepwise view a level is a value the channel is HELD at
     (`profileProcessingAlgorithms.plateau_levels`): values passed through in under `MIN_LEVEL_DWELL_S` (the
     steps of a ramp-down, a blip) are no level, profiles of such a stretch are left out, and a segment /
-    defect touching one is dropped like a run that spans two levels. The belt speed is offered at the
-    deposition (`depositionSpeed`, the default x) and at the scan (`rollerbandSpeed`).
+    defect touching one is dropped like a run that spans two levels. Every channel is read at the deposition
+    of the cross-section (the belt speed `rollerbandSpeed` is the default x).
 
     Args:
-        profiles: processed, PLC-joined profiles (need `rollerbandSpeed` + the channels).
+        profiles: processed, PLC-joined profiles (need `rollerbandSpeedAtScan` + the channels).
         kind: "stepwise" (discrete channels → box/violin) or "continuous" (analogue channels → density).
         features: geometry/segment features to offer; default = per-profile geometry + the broadcast
             segment aggregates (`segmentVolume`/`segmentLength`/`defectLength` — one value per run). In
@@ -1171,7 +1166,7 @@ def plot_feature_plc_trends(profiles: list[profileData], kind: str,
         initial_channel: the subject shown first on x (defaults to the first offered x option; in the
             continuous kind this may be a feature or a channel).
         profile_step: use every Nth printing profile (decimation for responsiveness).
-        idle_speed: `rollerbandSpeed` value treated as idle/stopped and excluded.
+        idle_speed: belt speed at the scan treated as idle/stopped and excluded.
         show: call `plt.show()` before returning (set False for headless use).
 
     Returns the Figure. Note: the widgets need a GUI backend (run as a script or `%matplotlib qt`);

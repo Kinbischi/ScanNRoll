@@ -1,11 +1,14 @@
-"""Deposition-time machine state: what the belt was doing when the scanned cross-section left the nozzle.
+"""Deposition-time machine state: every PLC channel on a profile is read when its cross-section left the nozzle;
+only `rollerbandSpeedAtScan` (the spacing) is read at the scan.
 
 Synthetic PLC logs only — no data folder, sensor or display needed.
 """
 import numpy as np
 import pytest
 
-from plcData import PLC_COLUMNS, PlcLog, deposition_sample_indices, join_plc_to_profiles
+from plcData import (
+    PLC_COLUMNS, PlcLog, deposition_sample_indices, estimate_nozzle_distance, join_plc_to_profiles,
+)
 from profilePointsClass import profileData
 
 DT = 0.02          # PLC sample interval (s)
@@ -69,17 +72,36 @@ def _profiles_at(times: list[float]) -> list[profileData]:
     return profiles
 
 
-def test_join_stores_the_deposition_state_next_to_the_scan_time_state() -> None:
+def test_join_reads_every_channel_at_the_deposition_and_only_the_spacing_at_the_scan() -> None:
     plc = _log(lambda t: 0.1 if t < 30.0 else 0.2)
     plc.channels["mortarPumpFlow"][plc.time >= 28.0] = 0.0  # pump switched off at t = 28 s
+    plc.channels["pressurePrintHead"] = plc.time.copy()       # a channel whose value says when it was read
     early, plateau, transition, settled = join_plc_to_profiles(_profiles_at([2.0, 20.0, 31.0, 40.0]), plc)
-    assert early.rollerbandSpeed == 0.1 and early.depositionSpeed is None
-    assert early.depositionTime is None                                    # laid down before the log began
+    assert early.rollerbandSpeedAtScan == 0.1                              # the spacing is known ...
+    assert early.depositionTime is None and early.rollerbandSpeed is None  # ... but it was laid before the log began
+    assert early.mortarPumpFlow is None and early.pressurePrintHead is None
     assert plateau.depositionTime == pytest.approx(15.0, abs=2 * DT)       # 0.5 m at 0.1 m/s = 5 s earlier
     assert transition.depositionTime == pytest.approx(27.0, abs=2 * DT)    # 0.2 m at 0.2 m/s + 0.3 m at 0.1 m/s
-    assert (plateau.rollerbandSpeed, plateau.depositionSpeed) == (0.1, 0.1)
-    assert (transition.rollerbandSpeed, transition.depositionSpeed) == (0.2, 0.1)   # still old-speed material
-    assert (settled.rollerbandSpeed, settled.depositionSpeed) == (0.2, 0.2)
+    assert (plateau.rollerbandSpeedAtScan, plateau.rollerbandSpeed) == (0.1, 0.1)
+    assert (transition.rollerbandSpeedAtScan, transition.rollerbandSpeed) == (0.2, 0.1)   # still old-speed material
+    assert (settled.rollerbandSpeedAtScan, settled.rollerbandSpeed) == (0.2, 0.2)
+    for p in (plateau, transition, settled):                               # every channel: read at the deposition
+        assert p.pressurePrintHead == p.depositionTime
     # scanned at 31 s but laid at 27 s, when the pump was still on; at 40 s it shows material laid with the pump off
-    assert transition.mortarPumpFlow == 0.0 and transition.depositionPumpFlow == 1.03
-    assert settled.depositionPumpFlow == 0.0
+    assert transition.mortarPumpFlow == 1.03 and settled.mortarPumpFlow == 0.0
+
+
+def test_the_bead_delay_at_a_speed_step_gives_back_the_nozzle_distance() -> None:
+    # continuous bead whose cross-section follows flow / speed at deposition; the belt steps 0.07 -> 0.10 m/s at 40 s
+    plc = _log(lambda t: 0.07 if t < 40.0 else 0.10, duration_s=80.0)
+    profiles = join_plc_to_profiles(_profiles_at(list(np.arange(0.0, 79.0, 0.01))), plc, nozzle_to_sensor_m=0.5)
+    for p in profiles:
+        p.isSegment = p.rollerbandSpeed is not None
+        p.areaShoelace = 1.0e5 / p.rollerbandSpeed if p.isSegment else None
+    (step,) = estimate_nozzle_distance(profiles)
+    assert step[0] == pytest.approx(40.0, abs=2 * DT) and (step[1], step[2]) == (0.07, 0.10)
+    assert step[3] == pytest.approx(0.5, abs=0.01)
+    for p in profiles:                       # a breaking bead (half of it gaps) cannot be timed: no step
+        if int(p.arrivalTime) % 2:
+            p.isSegment, p.areaShoelace = False, None
+    assert estimate_nozzle_distance(profiles) == []

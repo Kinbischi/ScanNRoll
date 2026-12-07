@@ -16,7 +16,9 @@ def _run(key: "str | None", n: int, speed: float, start_s: float = 0.0) -> list[
     profiles = []
     for i in range(n):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed, p.sensorTime, p.experiment = speed, start_s + i / 100.0, key
+        p.rollerbandSpeed = p.rollerbandSpeedAtScan = speed      # a sensor right at the nozzle: scan = deposition
+        p.sensorTime = p.arrivalTime = p.depositionTime = start_s + i / 100.0
+        p.experiment = key
         profiles.append(p)
     return profiles
 

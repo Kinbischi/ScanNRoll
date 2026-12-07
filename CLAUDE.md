@@ -35,7 +35,12 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   profiles between flat ones): segment volume (`segmentVolume`, cross-section integrated over the
   segment) and per-profile slab (`sliceVolume`); segment length (`segmentLength`) and the length of
   each pure-floor gap between segments (`defectLength`). Computed after the PLC join (they need the
-  physical inter-profile spacing from `rollerbandSpeed`).
+  physical inter-profile spacing from `rollerbandSpeedAtScan`).
+- **PLC data = the machine state at deposition.** The sensor sits 0.5 m of belt downstream of the nozzle, so
+  every PLC channel on a profile (`rollerbandSpeed`, `mortarPumpFlow`, pressures, …) is read when its
+  cross-section left the nozzle — what shaped it (`plcData.join_plc_to_profiles`). The one scan-time value is
+  `rollerbandSpeedAtScan`: geometry only (the spacing between profiles), never offered in a plot. Checked
+  against the data with `python profileProcessing.py --check-alignment <keys>`.
 - **Continuous zone vs breaking zone** = whether a stretch was printed as continuous filament (an occasional
   rupture included; `isContinuousZone`) or ruptures every ~10 cm — decided per profile from a 1 m window of belt
   travel (`classify_continuous_zones`). Not the same as `isLongSegment` (one segment > 600 mm).
@@ -70,7 +75,7 @@ Python/
 ├── profileProcessingAlgorithms.py        # ACTIVE  processing algorithms (rotate/level/smooth/width/flatness/runs)
 ├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / startup / rupture)
 ├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O)
-├── plcData.py                            # ACTIVE  PLC machine-log CSV load + timestamp join
+├── plcData.py                            # ACTIVE  PLC machine-log CSV load + join at the deposition moment (+ the two alignment checks)
 ├── profile3Dplotting.py                  # ACTIVE  PyVista 3D plotting + print-path geometry
 ├── compareGroups.py                      # ACTIVE  groups several runs by material / run (+ fixed colours) for the comparing 2D plots
 ├── featureComparison.py                  # ACTIVE  matplotlib 2D feature-vs-time comparison plot
@@ -314,6 +319,7 @@ python rawProfileUdpCapturing.py
 python profileProcessing.py                      # the run named by datasetConfig.ACTIVE
 python profileProcessing.py Exp1Good Exp1Ok      # any registered run(s), by key
 python profileProcessing.py --estimate-offset Exp1Good   # only estimate a run's PLC clock offset (writes nothing)
+python profileProcessing.py --check-alignment Exp1Good   # check clock offset + nozzle->sensor distance of a processed run
 
 # Run the tests (synthetic data only)
 pytest

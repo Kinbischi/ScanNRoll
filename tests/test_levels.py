@@ -65,7 +65,9 @@ def test_break_pieces_lie_only_on_the_held_speeds() -> None:
     profiles = []
     for i, (v, ti) in enumerate(zip(speed, t)):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed, p.sensorTime, p.isSegment = float(v), float(ti), True
+        p.rollerbandSpeed = p.rollerbandSpeedAtScan = float(v)   # a sensor right at the nozzle: scan = deposition
+        p.sensorTime = p.arrivalTime = p.depositionTime = float(ti)
+        p.isSegment = True
         profiles.append(p)
     plot = FeaturePlcPlot(profiles, kind="stepwise", features=("breakDensity",), channels=("rollerbandSpeed",),
                           initial_feature="breakDensity")

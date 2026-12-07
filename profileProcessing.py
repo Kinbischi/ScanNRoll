@@ -11,7 +11,8 @@ import numpy as np
 
 from datasetConfig import PLC_OFFSET_S_BY_DAY, Experiment, get_experiment
 from plcData import (
-    NOZZLE_TO_SENSOR_DISTANCE_M, PlcLog, estimate_plc_offset_error, join_plc_to_profiles, load_plc_csv,
+    NOZZLE_TO_SENSOR_DISTANCE_M, PlcLog, estimate_nozzle_distance, estimate_plc_offset_error, join_plc_to_profiles,
+    load_plc_csv,
 )
 from profileLoading import count_profiles, load_profiles, save_profiles
 from profilePointsClass import profileData
@@ -57,6 +58,10 @@ GROW_USE_PROFILE_BASELINE = False  # grow_profile_points
 # is meant to catch a real mistake (a wrong day entry, a PLC log paired with the wrong capture), not that gap.
 OFFSET_CHECK_SEARCH_S = 30.0     # how far (+/- s) around the day's offset the run's own estimate is searched
 OFFSET_CHECK_TOLERANCE_S = 5.0   # warn when the run's own estimate differs from the day's offset by more (s)
+# --check-alignment: the nozzle -> sensor distance the speed steps imply (plcData.estimate_nozzle_distance) must lie
+# this close to NOZZLE_TO_SENSOR_DISTANCE_M. One step can read ~0.1 m high (a rupture right at the arrival of the new
+# bead delays the visible change); a clock offset that is 1.5 s off moves it by 0.15 m at 0.1 m/s.
+ALIGNMENT_DISTANCE_TOLERANCE_M = 0.15
 
 
 def process_profiles(profiles: list[profileData]) -> tuple[list[profileData], float, float]:
@@ -114,7 +119,7 @@ def main(key: str | None = None) -> None:
 
     # Clean the segment/defect run structure before measuring it: bridge sub-5 mm floor gaps and drop
     # sub-10 mm filament blips from the noisy per-profile categorisation. Needs physical distances
-    # (rollerbandSpeed, from the join), so it runs here — before the run-based measures below.
+    # (rollerbandSpeedAtScan, from the join), so it runs here — before the run-based measures below.
     clean_flat_runs(profiles)
     # Label over-long segment runs as continuous filament (not discrete segments); shape analysis skips them.
     classify_long_segments(profiles)  # -> isLongSegment
@@ -122,7 +127,7 @@ def main(key: str | None = None) -> None:
     classify_continuous_zones(profiles)      # -> isContinuousZone
 
     # Filament-segment volume runs here (not in process_profiles) because it needs the physical
-    # inter-profile distances, which depend on rollerbandSpeed — only populated by the PLC join above.
+    # inter-profile distances, which depend on rollerbandSpeedAtScan — only populated by the PLC join above.
     measure_filament_volume(profiles)  # -> segmentVolume, sliceVolume
     measure_run_lengths(profiles)      # -> segmentLength (filament runs), defectLength (pure-floor runs)
     # Per-segment shape (thinning / startup / rupture) along the print path; needs the cleaned segments
@@ -187,14 +192,52 @@ def estimate_offsets(keys: list[str]) -> None:
                     PLC_OFFSET_S_BY_DAY.get(day, "no entry"))
 
 
+def check_alignment(keys: list[str]) -> None:
+    """Check how the PLC log is aligned to the profiles of each named run — both corrections the join makes.
+
+    The clock offset (the day's value in `datasetConfig.PLC_OFFSET_S_BY_DAY`) against the run's own belt-stop
+    estimate (`estimate_plc_offset_error`), and the nozzle -> sensor distance (`NOZZLE_TO_SENSOR_DISTANCE_M`)
+    against what the run's clean speed steps imply (`estimate_nozzle_distance`). Reads the processed caches
+    (with their points, for the belt stops) and the PLC logs; writes nothing. Logs one line per run ending in
+    "OK" or "CHECK" (a warning) — run it after recording a new experiment day.
+    """
+    for key in keys:
+        exp = get_experiment(key)
+        profiles = load_profiles(exp.processed_file)
+        offset = estimate_plc_offset_error(profiles, load_plc_csv(exp.plc_file, offset_s=exp.plc_offset_s),
+                                           search_s=OFFSET_CHECK_SEARCH_S)
+        steps = estimate_nozzle_distance(profiles)
+        ok = True
+        if offset is None:
+            clock = f"clock offset {exp.plc_offset_s:.1f} s used, no belt stop to check it"
+        else:
+            ok &= abs(offset[0]) <= OFFSET_CHECK_TOLERANCE_S
+            clock = (f"clock offset {exp.plc_offset_s:.1f} s used, belt stops say "
+                     f"{exp.plc_offset_s + offset[0]:.2f} s ({offset[0]:+.2f} s)")
+        if not steps:
+            nozzle = f"nozzle->sensor {NOZZLE_TO_SENSOR_DISTANCE_M:.2f} m used, no clean speed step to check it"
+        else:
+            distance = float(np.median([d for *_, d in steps]))
+            ok &= abs(distance - NOZZLE_TO_SENSOR_DISTANCE_M) <= ALIGNMENT_DISTANCE_TOLERANCE_M
+            each = ", ".join(f"{d:.2f} m at {v0:g}->{v1:g} m/s" for _, v0, v1, d in steps)
+            nozzle = f"nozzle->sensor {NOZZLE_TO_SENSOR_DISTANCE_M:.2f} m used, speed steps say {each}"
+        logger.log(logging.INFO if ok else logging.WARNING, "%s (%s): %s; %s -> %s", exp.key, exp.day, clock, nozzle,
+                   "OK" if ok else "CHECK")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process raw LIDAR profiles into the processed cache.")
     parser.add_argument("keys", nargs="*", help="run key(s) from datasetConfig.EXPERIMENTS (default: ACTIVE)")
     parser.add_argument("--estimate-offset", action="store_true",
                         help="only estimate the PLC clock offset of the named runs (no processing, writes nothing)")
+    parser.add_argument("--check-alignment", action="store_true",
+                        help="only check the clock offset and the nozzle->sensor distance of the named, processed "
+                             "runs against the data (writes nothing)")
     args = parser.parse_args()
     if args.estimate_offset:
         estimate_offsets(args.keys or [get_experiment().key])
+    elif args.check_alignment:
+        check_alignment(args.keys or [get_experiment().key])
     else:
         for run_key in args.keys or [None]:
             main(run_key)

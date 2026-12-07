@@ -4,7 +4,11 @@ The PLC controller exports a YT-Scope CSV: a few metadata header lines, a column
 then data rows whose first column is a Windows FILETIME timestamp and whose remaining
 columns are machine signals sampled at 50 Hz. Profiles carry a Unix-epoch ``arrivalTime``
 (the capture PC's wall clock). This module converts FILETIME -> Unix, corrects the PLC
-clock offset, and attaches the nearest-in-time PLC sample to each profile.
+clock offset, and attaches to each profile the PLC sample in force when its cross-section was
+DEPOSITED (the sensor sits `NOZZLE_TO_SENSOR_DISTANCE_M` of belt travel downstream of the nozzle) —
+plus the belt speed at the SCAN, which spaces the profiles. Both corrections can be checked against the
+data: `estimate_plc_offset_error` (the clock offset, from belt stops) and `estimate_nozzle_distance` (the
+nozzle -> sensor distance, from how late the bead reacts to a speed step).
 
 Data flows one direction: this staging model (`PlcLog`) is parsed here and merged onto the
 analysis `profileData`; it never touches the profile HDF5 schema. Kept separate from the
@@ -43,20 +47,17 @@ PLC_COLUMNS: tuple[str, ...] = (
 # ever off or at 1.03 L/min, so it is 0 or 0.0546-0.0578 m/s (the second pump adds a little in May Exp2 / Exp3).
 DERIVED_PLC_COLUMNS: tuple[str, ...] = ("drawRatio", "pipePressureDifference")
 
-# Deposition-time channels: the machine state when the scanned cross-section left the nozzle, not at scan
-# time (see `join_plc_to_profiles`). The plots offer `depositionSpeed` and `depositionPumpFlow` (stored on
-# each profile by the join), listed right after `rollerbandSpeed`. `depositionTime` is stored too — the moment
-# of the deposition reading, which the speed levels are judged at (`deposition_levels`); not a plot channel.
-DEPOSITION_COLUMNS: tuple[str, ...] = ("depositionSpeed", "depositionPumpFlow")
+# Every channel on a profile is the machine state when its cross-section was DEPOSITED (`join_plc_to_profiles`);
+# `depositionTime` (that moment) is stored too, not a plot channel. The belt speed at the SCAN is kept apart as
+# `rollerbandSpeedAtScan` — geometry only (the spacing between profiles), never offered in a plot.
 SPEED_CHANNEL = "rollerbandSpeed"   # belt speed (m/s): integrated to belt travel; also marks belt stop / start
-PUMP_CHANNEL = "mortarPumpFlow"     # mortar pump flow (L/min)
 NOZZLE_TO_SENSOR_DISTANCE_M = 0.5   # belt travel (m) from the nozzle to the sensor's laser line — one value for all runs
-# The channels the plots offer (raw + deposition + derived), grouped by what they describe: (row label, channels).
+# The channels the plots offer (raw + derived), grouped by what they describe: (row label, channels).
 # `PLC_COLUMNS` alone drives CSV parsing; `ALL_PLC_COLUMNS` (the groups in order) is the set the plots offer —
 # use it in FEATURE_DISPLAY, the selector grouping and the plot cells; the heat map gives each group its own rows.
 PLC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("speed", ("rollerbandSpeed", "depositionSpeed", "drawRatio")),
-    ("flow", ("mortarPumpFlow", "depositionPumpFlow", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow")),
+    ("speed", ("rollerbandSpeed", "drawRatio")),
+    ("flow", ("mortarPumpFlow", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow")),
     ("press", ("pressurePipeStart", "pressurePipeEnd", "pipePressureDifference", "pressurePrintHead")),
     ("head", ("printHeadMixxingSpeed", "printHeadTorque")),
     ("belt", ("rollerbandHeight",)),
@@ -83,6 +84,20 @@ OFFSET_MIN_COVERAGE = 0.6       # a candidate shift must keep at least this shar
 OFFSET_COARSE_STEP_S = 0.25     # scan step of the candidate shifts (s)
 OFFSET_FINE_STEP_S = 0.02       # refinement step around the best coarse shift (s)
 OFFSET_FINE_HALFWIDTH_S = 1.0   # refinement range around the best coarse shift (+/- s)
+
+# --- estimate_nozzle_distance: how late the bead reacts to a belt-speed step ---
+# After a step at time T the sensor still sees bead laid down at the old speed, until the first bead laid at the
+# new speed arrives — one nozzle -> sensor distance of belt travel after T. Where the filament is continuous its
+# cross-section changes then (area ~ pump flow / belt speed), so (arrival - T) x the new speed = the distance
+# the data imply. (In a breaking zone the segments keep their size, so such steps cannot be timed this way.)
+ALIGN_MAX_DISTANCE_M = 1.0      # the change is looked for within this much belt travel after the step (m)
+ALIGN_LEVEL_WINDOW_S = 3.0      # the old / new cross-section is taken over this long before / after (s)
+ALIGN_MIN_FILL = 0.8            # ... and both windows must be at least this share filament (a mostly continuous bead)
+ALIGN_MIN_AREA_CHANGE = 0.15    # a step counts only if the area changes by at least this share (a clear step)
+ALIGN_SMOOTH_PROFILES = 31      # rolling window (filament profiles) of the upper-quartile filter on the area
+ALIGN_SMOOTH_QUANTILE = 75.0    # percentile of that filter and of the two levels: rupture cliffs and thin segment
+                                # ends (all downward) are ignored, the body cross-section is followed
+ALIGN_CONFIRM_S = 1.0           # the area must stay past halfway this long to count as arrived (s)
 
 
 def filetime_to_unix(filetime: "int | np.ndarray") -> "float | np.ndarray":
@@ -196,46 +211,46 @@ def deposition_sample_indices(plc: PlcLog, scan_times: np.ndarray, distance_m: f
 
 def join_plc_to_profiles(profiles: list[profileData], plc: PlcLog,
                          nozzle_to_sensor_m: float = NOZZLE_TO_SENSOR_DISTANCE_M) -> list[profileData]:
-    """Attach the nearest-in-time PLC sample to each profile; drop profiles outside the overlap.
+    """Attach to each profile the machine state when its cross-section was DEPOSITED; drop profiles outside the
+    overlap of the two streams.
 
-    Restricts to the mutual time overlap of the two streams (either may start first / stop
-    last): keeps only profiles whose ``arrivalTime`` falls inside `[plc.time[0], plc.time[-1]]`
-    and, for each, sets the `PLC_COLUMNS` fields from the nearest PLC row. PLC samples outside
-    the profile span are never a kept profile's nearest neighbour, so they are inherently
-    dropped. Profiles must already carry ``arrivalTime`` (mapped from the raw sensor
-    ``arrival_time`` in `load_profiles`); any without it is dropped. Returns the kept profiles
-    (a contiguous slice when ``arrivalTime`` is monotonic, as it is for a single capture).
+    Restricts to the mutual time overlap of the two streams (either may start first / stop last): keeps only
+    profiles whose ``arrivalTime`` falls inside `[plc.time[0], plc.time[-1]]`. Profiles must already carry
+    ``arrivalTime`` (mapped from the raw sensor ``arrival_time`` in `load_profiles`); any without it is dropped.
+    Returns the kept profiles (a contiguous slice when ``arrivalTime`` is monotonic, as it is for a single
+    capture).
 
-    Besides that machine state at SCAN time, each kept profile gets the state at the moment its
-    cross-section was DEPOSITED, `nozzle_to_sensor_m` of belt travel earlier (see
-    `deposition_sample_indices`): ``depositionTime`` (that moment, on the profile clock; the time of the PLC
-    sample then in force), ``depositionSpeed`` (belt speed, m/s) and ``depositionPumpFlow`` (mortar pump
-    flow, L/min). All three stay None where the log does not reach back that far.
+    The sensor's laser line is `nozzle_to_sensor_m` of belt travel downstream of the nozzle, so every
+    `PLC_COLUMNS` field gets the PLC sample in force when the scanned cross-section left the nozzle
+    (`deposition_sample_indices`) — the machine state that shaped it — and ``depositionTime`` that sample's time
+    (on the profile clock). All stay None where the log does not reach back that far (the first profiles of a
+    run). One value is read at the SCAN instead: ``rollerbandSpeedAtScan``, the belt speed of the PLC sample
+    nearest the scan — it spaces the profiles along the belt (geometry only).
     """
     if len(plc) == 0:
         raise ValueError("PLC log is empty")
     plc_start, plc_end = float(plc.time[0]), float(plc.time[-1])
 
     kept: list[profileData] = []
+    at_scan: list[int] = []
     for p in profiles:
         if p.arrivalTime is None:
             continue
         t = float(p.arrivalTime)
         if t < plc_start or t > plc_end:
             continue
-        j = _nearest_index(plc.time, t)
-        for name in PLC_COLUMNS:
-            setattr(p, name, float(plc.channels[name][j]))
+        at_scan.append(_nearest_index(plc.time, t))
         kept.append(p)
 
     # machine state when each kept cross-section left the nozzle (the belt carried it to the sensor since)
     scan_times = np.array([float(p.arrivalTime) for p in kept])
     deposited = deposition_sample_indices(plc, scan_times, nozzle_to_sensor_m)
-    speed, pump = plc.channels[SPEED_CHANNEL], plc.channels[PUMP_CHANNEL]
-    for p, i in zip(kept, deposited):
+    speed = plc.channels[SPEED_CHANNEL]
+    for p, j, i in zip(kept, at_scan, deposited):
+        p.rollerbandSpeedAtScan = float(speed[j])
         p.depositionTime = float(plc.time[i]) if i >= 0 else None
-        p.depositionSpeed = float(speed[i]) if i >= 0 else None
-        p.depositionPumpFlow = float(pump[i]) if i >= 0 else None
+        for name in PLC_COLUMNS:
+            setattr(p, name, float(plc.channels[name][i]) if i >= 0 else None)
 
     logger.info("Joined PLC to profiles: kept %d, dropped %d outside overlap; %d deposited before the log began",
                 len(kept), len(profiles) - len(kept), int(np.sum(deposited < 0)))
@@ -284,6 +299,70 @@ def _moving_agreement(times: np.ndarray, moving: np.ndarray, plc: PlcLog, plc_mo
     if from_plc.all() or not from_plc.any() or from_profiles.all() or not from_profiles.any():
         return float("nan")
     return float(np.corrcoef(from_plc.astype(float), from_profiles.astype(float))[0, 1])
+
+
+def _rolling_percentile(values: np.ndarray, window: int, q: float) -> np.ndarray:
+    """Centred rolling percentile `q` over an odd `window` (edge values repeated at both ends)."""
+    padded = np.pad(values, window // 2, mode="edge")
+    return np.percentile(np.lib.stride_tricks.sliding_window_view(padded, window), q, axis=1)
+
+
+def estimate_nozzle_distance(profiles: list[profileData]) -> list[tuple[float, float, float, float]]:
+    """The nozzle -> sensor distance the data imply, at every clean belt-speed step of ONE capture.
+
+    At a step from speed v0 to v1 at time T (seen in `rollerbandSpeedAtScan`), the scanned cross-section keeps
+    the old size until bead laid down at v1 arrives, one nozzle -> sensor distance after T; then it changes
+    (area ~ flow / speed). The arrival is where the filament area — filtered with a rolling upper quartile, so
+    rupture cliffs and thin segment ends are ignored — first passes halfway from the old to the new level and
+    stays there for `ALIGN_CONFIRM_S`; the distance = (arrival - T) x v1. A step counts only if both speeds are
+    held long enough around it to measure (old: `ALIGN_LEVEL_WINDOW_S` plus the nominal distance of travel; new:
+    `ALIGN_MAX_DISTANCE_M` of travel plus `ALIGN_LEVEL_WINDOW_S`), the bead is mostly continuous on both sides
+    (`ALIGN_MIN_FILL`) and its area changes by at least `ALIGN_MIN_AREA_CHANGE`. Depends on the clock offset too:
+    a log that is off by dt moves the result by v1 x dt.
+
+    Args:
+        profiles: processed, PLC-joined profiles of one capture, in order (`arrivalTime`,
+            `rollerbandSpeedAtScan`, `isSegment`, `areaShoelace`).
+
+    Returns:
+        One (step time s, old speed m/s, new speed m/s, distance m) per step that could be measured.
+    """
+    t = np.array([p.arrivalTime if p.arrivalTime is not None else np.nan for p in profiles], float)
+    v = np.array([p.rollerbandSpeedAtScan if p.rollerbandSpeedAtScan is not None else np.nan for p in profiles],
+                 float)
+    area = np.array([p.areaShoelace if p.isSegment and p.areaShoelace is not None else np.nan for p in profiles],
+                    float)
+    results: list[tuple[float, float, float, float]] = []
+    if len(profiles) < 2 or not np.all(np.isfinite(t)):
+        return results
+    for k in np.flatnonzero((v[1:] != v[:-1]) & (v[1:] > 0.0) & (v[:-1] > 0.0)) + 1:
+        v0, v1 = float(v[k - 1]), float(v[k])
+        step = 0.5 * (t[k - 1] + t[k])
+        first = step - ALIGN_LEVEL_WINDOW_S - NOZZLE_TO_SENSOR_DISTANCE_M / v0  # old window's bead laid from here
+        reach = step + ALIGN_MAX_DISTANCE_M / v1   # the new bead has arrived by here
+        last = reach + ALIGN_LEVEL_WINDOW_S
+        held = (t >= first) & (t <= last)
+        if t[0] > first or t[-1] < last or not np.all(v[held & (t < step)] == v0) or not np.all(v[held & (t >= step)] == v1):
+            continue  # not held long enough on both sides to measure
+        old = area[(t >= step - ALIGN_LEVEL_WINDOW_S) & (t < step)]
+        new = area[(t > reach) & (t <= last)]
+        if min(np.isfinite(old).mean(), np.isfinite(new).mean()) < ALIGN_MIN_FILL:
+            continue  # breaking on one side: the segments keep their size, the step cannot be timed
+        a0, a1 = (float(np.nanpercentile(side, ALIGN_SMOOTH_QUANTILE)) for side in (old, new))
+        if abs(a1 - a0) < ALIGN_MIN_AREA_CHANGE * max(a0, a1):
+            continue  # too small a change to time it
+        window = np.flatnonzero((t >= step) & (t <= reach) & np.isfinite(area))
+        if window.size < ALIGN_SMOOTH_PROFILES:
+            continue
+        level = _rolling_percentile(area[window], ALIGN_SMOOTH_PROFILES, ALIGN_SMOOTH_QUANTILE)
+        half = 0.5 * (a0 + a1)
+        passed = level > half if a1 > a0 else level < half
+        for i in np.flatnonzero(passed):  # the first passage that lasts ALIGN_CONFIRM_S
+            stay = (t[window] >= t[window[i]]) & (t[window] <= t[window[i]] + ALIGN_CONFIRM_S)
+            if np.all(passed[stay]):
+                results.append((float(step), v0, v1, v1 * (float(t[window[i]]) - float(step))))
+                break
+    return results
 
 
 def estimate_plc_offset_error(profiles: list[profileData], plc: PlcLog,

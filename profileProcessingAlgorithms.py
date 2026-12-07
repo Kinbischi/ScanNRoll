@@ -193,7 +193,7 @@ def measure_filament_area(profiles: list[profileData]) -> None:
         p.areaShoelace = float(np.round(_filament_area_shoelace(x, h), decimals=2))
 
 # Along-track spacing of profiles. 1 profile unit = 0.01 mm, so 1 m = 1e5 units. Each profile
-# advances rollerbandSpeed (m/s) * dt (s) along the print path (see profile_advance_distances);
+# advances rollerbandSpeedAtScan (m/s) * dt (s) along the print path (see profile_advance_distances);
 # when speed/time data is missing, profiles fall back to a uniform gap.
 METERS_TO_PROFILE_UNITS = 1e5
 UNIFORM_PROFILE_DISTANCE = 2000.0  # fallback along-track gap when speed/time is unavailable
@@ -224,13 +224,13 @@ CONTINUOUS_ZONE_DENSE_MM = 500.0    # belt length after a zone's last break that
 CONTINUOUS_ZONE_DENSE_BREAKS = 2    # that many breaks in it = a breaking zone follows
 
 # Speed levels (plateau_levels): the belt speed is set in steps, and results are compared per step.
-IDLE_SPEED = 0.0          # rollerbandSpeed (m/s) meaning "machine stopped" — excluded from per-speed statistics
-PUMP_OFF_FLOW = 0.0       # depositionPumpFlow (L/min) at or below this = the mortar pump was off when the
-                          # cross-section was laid down (the run-out tail) — excluded from per-speed statistics
+IDLE_SPEED = 0.0          # belt speed (m/s) meaning "machine stopped" — excluded from per-speed statistics
+PUMP_OFF_FLOW = 0.0       # mortarPumpFlow (L/min, read at deposition) at or below this = the mortar pump was off
+                          # when the cross-section was laid down (the run-out tail) — excluded from per-speed statistics
 MIN_LEVEL_DWELL_S = 5.0   # a stepwise channel's value held for less than this (s) is a transient (a ramp step, a
                           # blip), not a level. Measured: transients last <= 1.7 s, the shortest real plateau 10.6 s
 LEVEL_DECIMALS = 6        # rounding that groups a stepwise channel's values into levels
-DEPOSITION_SPEED = "depositionSpeed"  # the belt speed when a cross-section was laid down; its levels: deposition_levels
+BELT_SPEED = "rollerbandSpeed"  # the belt speed when a cross-section was laid down; its levels: deposition_levels
 DRAW_RATIO = "drawRatio"  # belt speed / extrusion speed (a profileData property); its levels: the belt-speed levels / it
 DRAW_RATIO_DECIMALS = 2   # drawRatio levels rounded to 0.01 — a ratio of two held values; a finer step means nothing
 
@@ -268,15 +268,15 @@ def printing_mask(profiles: list[profileData], idle_speed: float = IDLE_SPEED) -
     """Per-profile bool: True where the profile shows regularly printed material.
 
     These are the profiles every per-speed statistic is built on. Two conditions:
-    - the belt was moving when the profile was scanned (`rollerbandSpeed` known and not `idle_speed`) — a
+    - the belt was moving when the profile was scanned (`rollerbandSpeedAtScan` known and not `idle_speed`) — a
       standing belt shows the same cross-section again and again;
-    - the mortar pump was running when the cross-section was deposited (`depositionPumpFlow` above
-      `PUMP_OFF_FLOW`) — what leaves the nozzle after pump-off is the run-out tail, not a printed bead.
+    - the mortar pump was running when the cross-section was deposited (`mortarPumpFlow`, read at deposition,
+      above `PUMP_OFF_FLOW`) — what leaves the nozzle after pump-off is the run-out tail, not a printed bead.
       A cross-section whose pump state is unknown (laid down before the PLC log began) counts as printed.
     """
-    moving = np.array([p.rollerbandSpeed is not None and p.rollerbandSpeed != idle_speed for p in profiles], bool)
-    pump_off = np.array([p.depositionPumpFlow is not None and p.depositionPumpFlow <= PUMP_OFF_FLOW
-                         for p in profiles], bool)
+    moving = np.array([p.rollerbandSpeedAtScan is not None and p.rollerbandSpeedAtScan != idle_speed
+                       for p in profiles], bool)
+    pump_off = np.array([p.mortarPumpFlow is not None and p.mortarPumpFlow <= PUMP_OFF_FLOW for p in profiles], bool)
     return moving & ~pump_off
 
 
@@ -334,20 +334,20 @@ def plateau_levels(values: np.ndarray, times: np.ndarray, min_dwell_s: float = M
 
 
 def deposition_levels(profiles: list[profileData]) -> np.ndarray:
-    """Per-profile LEVEL of the belt speed at deposition: `depositionSpeed` where the machine held that speed
+    """Per-profile LEVEL of the belt speed at deposition: `rollerbandSpeed` where the machine held that speed
     for at least `MIN_LEVEL_DWELL_S` around the deposition moment, NaN on a transient or where unknown.
 
     The dwell that counts is the machine's. It is neither the time the material takes to pass the sensor
     (0.5 m laid in 2 s at 0.25 m/s passes for 10 s at 0.05 m/s) nor only the part of a plateau whose material
     was scanned (the last 0.5 m laid down before the belt stops never reaches the sensor). So the levels are
     found on the belt-speed log itself, as far as the profiles know it: every profile carries two readings of
-    that log — at its scan (`arrivalTime`, `rollerbandSpeed`) and at its deposition (`depositionTime`,
-    `depositionSpeed`). Merged by time, they sample the log from the first deposition to the last scan;
+    that log — at its scan (`arrivalTime`, `rollerbandSpeedAtScan`) and at its deposition (`depositionTime`,
+    `rollerbandSpeed`). Merged by time, they sample the log from the first deposition to the last scan;
     `plateau_levels` runs over that merged series and each profile takes the level at its deposition
     reading. The profiles must be one capture, in order.
     """
-    dep_t, dep_v = _field_values(profiles, "depositionTime"), _field_values(profiles, DEPOSITION_SPEED)
-    scan_t, scan_v = _field_values(profiles, "arrivalTime"), _field_values(profiles, "rollerbandSpeed")
+    dep_t, dep_v = _field_values(profiles, "depositionTime"), _field_values(profiles, BELT_SPEED)
+    scan_t, scan_v = _field_values(profiles, "arrivalTime"), _field_values(profiles, "rollerbandSpeedAtScan")
     laid = np.isfinite(dep_t) & np.isfinite(dep_v)       # profiles with a deposition reading
     scanned = np.isfinite(scan_t) & np.isfinite(scan_v)  # profiles with a scan reading
     t = np.concatenate([dep_t[laid], scan_t[scanned]])
@@ -365,27 +365,27 @@ def channel_levels(profiles: list[profileData], channel: str) -> np.ndarray:
     per-speed plots: the channel's value where the machine held it for at least `MIN_LEVEL_DWELL_S`, NaN on
     a transient (a ramp step, a blip) or where unknown.
 
-    A channel read at scan time is judged on the profile sequence (`plateau_levels` over `profile_times`);
-    `depositionSpeed` on the belt-speed log around the deposition moment (`deposition_levels`); `drawRatio`
-    takes the levels of the belt speed it is computed from, divided by each profile's extrusion speed (rounded
-    to `DRAW_RATIO_DECIMALS`), so a ramp step or blip of the belt is no ratio level either. In a list holding
-    several runs (`capture_ids`) each run is judged on its own, so a plateau never continues from the end of one
-    run into the start of the next.
+    Every channel is read at deposition, so its dwell is judged on the deposition clock (`plateau_levels` over
+    `depositionTime`) — how long the machine held the value, not how long its bead took to pass the sensor.
+    The belt speed is judged on the belt-speed log around the deposition moment (`deposition_levels`), which
+    also sees the end of a plateau whose last bead never reached the sensor; `drawRatio` takes those belt-speed
+    levels divided by each profile's extrusion speed (rounded to `DRAW_RATIO_DECIMALS`), so a ramp step or blip
+    of the belt is no ratio level either. In a list holding several runs (`capture_ids`) each run is judged on
+    its own, so a plateau never continues from the end of one run into the start of the next.
     """
     levels = np.full(len(profiles), np.nan)
     ids = capture_ids(profiles)
     for capture in np.unique(ids):
         index = np.flatnonzero(ids == capture)
         run = [profiles[int(i)] for i in index]
-        if channel == DEPOSITION_SPEED:
+        if channel == BELT_SPEED:
             levels[index] = deposition_levels(run)
         elif channel == DRAW_RATIO:
-            belt = plateau_levels(_field_values(run, "rollerbandSpeed"), profile_times(run))
-            ratio = _ratio_levels(belt, _field_values(run, "extrusionSpeed"))
+            ratio = _ratio_levels(deposition_levels(run), _field_values(run, "extrusionSpeed"))
             ratio[~np.isfinite(_field_values(run, DRAW_RATIO))] = np.nan  # no ratio (e.g. mortar pump off): no level
             levels[index] = ratio
         else:
-            levels[index] = plateau_levels(_field_values(run, channel), profile_times(run))
+            levels[index] = plateau_levels(_field_values(run, channel), _field_values(run, "depositionTime"))
     return levels
 
 
@@ -399,12 +399,13 @@ def _ratio_levels(belt_levels: np.ndarray, extrusion: np.ndarray) -> np.ndarray:
 
 
 def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
-    """Per-profile along-path advance (profile units) from rollerbandSpeed (m/s) x inter-profile dt.
+    """Per-profile along-path advance (profile units) from the belt speed at the scan (`rollerbandSpeedAtScan`,
+    m/s) x inter-profile dt — the belt moving under the sensor is what separates two scans.
 
     dt is taken from the sensor clock (`sensorTime` = timestamp_sec + timestamp_usec, monotonic and
     low-jitter), falling back to `arrivalTime`; the first profile gets 0 (path origin). Missing speed
     or a non-monotonic step yields 0 advance for that profile. If neither a time base nor
-    `rollerbandSpeed` is available at all (e.g. raw profiles without the PLC join), returns a uniform
+    `rollerbandSpeedAtScan` is available at all (e.g. raw profiles without the PLC join), returns a uniform
     `UNIFORM_PROFILE_DISTANCE` spacing (the pre-physical behaviour). Used by the 3D layout
     (profile3Dplotting) and by measure_filament_volume. In a list holding several runs (`capture_ids`) the
     first profile of each run gets 0 as well — the time between two runs is not belt travel.
@@ -413,7 +414,7 @@ def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:
     if n == 0:
         return np.empty(0)
     t = profile_times(profiles)
-    speed = np.array([p.rollerbandSpeed if p.rollerbandSpeed is not None else np.nan for p in profiles], float)
+    speed = _field_values(profiles, "rollerbandSpeedAtScan")
     if not np.any(np.isfinite(t)) or not np.any(np.isfinite(speed)):
         return np.full(n, UNIFORM_PROFILE_DISTANCE)
 
@@ -440,7 +441,7 @@ def measure_filament_volume(profiles: list[profileData]) -> None:
       in the run so the segment reads as one value.
 
     Non-segment profiles (and any before/after a segment) keep both as None. Needs the PLC-joined
-    `rollerbandSpeed` for physical distances (else the uniform-gap fallback); run after
+    `rollerbandSpeedAtScan` for physical distances (else the uniform-gap fallback); run after
     `clean_flat_runs` (segments defined by `isSegment`) and `measure_filament_area`.
     """
     dist = profile_advance_distances(profiles)
@@ -492,7 +493,7 @@ def measure_run_lengths(profiles: list[profileData]) -> None:
 
     Both are in distance units (0.01 mm; convert to mm with 0.01 via FEATURE_DISPLAY). Every profile
     gets exactly one of the two set (the other stays None), by segment membership. Needs the PLC-joined
-    `rollerbandSpeed` for physical distances (else the uniform-gap fallback); run after
+    `rollerbandSpeedAtScan` for physical distances (else the uniform-gap fallback); run after
     `clean_flat_runs`.
     """
     dist = profile_advance_distances(profiles)

@@ -84,15 +84,9 @@ FEATURE_DISPLAY = {
     "extrusionSpeed": ("extrusionSpeed", 1.0, "m/s"),  # total pump flow / nozzle area (m/s; comparable to rollerbandSpeed)
     "drawRatio": ("drawRatio", 1.0, ""),               # belt speed / extrusion speed (dimensionless)
     "rollerbandSpeed": ("rollerbandSpeed", 1.0, "m/s"),
-    # depositionSpeed = the belt speed when the scanned cross-section left the nozzle. Same colour group as
-    # rollerbandSpeed (the speed at scan time), so one colour means one speed in both views and switching
-    # between them shows the stretch after each speed change where the two differ.
-    "depositionSpeed": ("rollerbandSpeed", 1.0, "m/s"),
+    # mortarPumpFlow (read at deposition, like every channel): 0 marks the run-out tail laid down after pump-off,
+    # which the per-speed statistics leave out (profileProcessingAlgorithms.printing_mask).
     "mortarPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
-    # depositionPumpFlow = the mortar pump flow when the cross-section left the nozzle (colour group shared
-    # with the scan-time mortarPumpFlow). 0 marks the run-out tail laid down after pump-off, which the
-    # per-speed statistics leave out (profileProcessingAlgorithms.printing_mask).
-    "depositionPumpFlow": ("mortarPumpFlow", 1.0, "L/min"),
     "viscoPump1_VMAflow": ("viscoPump1_VMAflow", 1.0, "mL/min"),
     "viscoPump2_AcceleratorFlow": ("viscoPump2_AcceleratorFlow", 1.0, "mL/min"),
 }
@@ -130,8 +124,8 @@ _TICK_LABELS: dict[str, dict[float, str]] = {
                                                   "isContinuousZone")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
 }
-_TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "depositionSpeed", "drawRatio"})
-_TICK_VALUE_FEATURES = frozenset({"mortarPumpFlow", "depositionPumpFlow", "printHeadMixxingSpeed",
+_TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "drawRatio"})
+_TICK_VALUE_FEATURES = frozenset({"mortarPumpFlow", "printHeadMixxingSpeed",
                                   "rollerbandHeight", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow"})
 _MAX_VALUE_TICKS = 6  # more distinct values than this -> numeric ticks (labels would crowd the bar)
 
@@ -255,7 +249,6 @@ _PLC_LABEL: dict[str, str] = {
     "rollerbandHeight": "rbHeight", "rollerbandSpeed": "rbSpeed", "viscoPump1_VMAflow": "visco1",
     "viscoPump2_AcceleratorFlow": "visco2", "pipePressureDifference": "pPipeDiff",
     "drawRatio": "drawRatio",
-    "depositionSpeed": "depSpeed", "depositionPumpFlow": "depFlow",
 }
 _PLC_PER_ROW = 2       # PLC channels packed this many per selector row
 _SELECTOR_CHAR_PX = 11  # approx px per character (button labels, font 10) for sizing each row's button pitch
@@ -302,7 +295,7 @@ class plottingClass:
         """Build the 3D print path from the profiles' physical along-track advance (see
         profile_advance_distances). `profiles` must be the same list (order/length) later passed to
         `plot()`, so each profile lands at its path point. Prefer the processed (PLC-joined) profiles,
-        which carry `rollerbandSpeed`; without it the layout falls back to a uniform gap. A list holding
+        which carry `rollerbandSpeedAtScan`; without it the layout falls back to a uniform gap. A list holding
         several runs lays each run out from the origin. `profiles` may be left out when only the heat map
         is drawn: `plot_feature_heatmap` lays out every run it is given itself.
 

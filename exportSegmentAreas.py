@@ -1,11 +1,12 @@
 """Export each KEPT filament segment's along-path areaShoelace series to CSV, one file per belt speed.
 
-Layout: one CSV per distinct `rollerbandSpeed` level, written into `SegmentAreaCsv/`. Inside each file every
+Layout: one CSV per distinct belt speed (`rollerbandSpeed`, the speed the bead was laid down at), written into
+`SegmentAreaCsv/`. Inside each file every
 segment is a **pair of adjacent columns** — its profile capture **time** (`arrivalTime`, seconds) on the LEFT
 and its `areaShoelace` on the right — in profile order along the print path (top row = the segment's first
 profile), padded with blanks to the longest segment in that file. Only segments that pass the shape sort-out
 (`segmentShapeStatus == 0`, i.e. KEPT) are written; a segment's speed is the median `rollerbandSpeed` over its
-profiles.
+profiles (read at deposition, like every PLC channel — until 2026-12 it was the speed at the scan).
 
 Times are the capture-PC Unix timestamp in **seconds** (float, not a date/time string). Areas are in **mm^2**
 (`areaShoelace` * `AREA_UNITS_TO_MM2`), matching every plot's area axis. The sort-out is recomputed in memory

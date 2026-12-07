@@ -72,7 +72,9 @@ python dataAnalysis.py                  # processed cache → interactive views 
 ```
 Every experiment run is registered in `datasetConfig.py`: its raw capture, its PLC machine log, the
 material printed, the day and the sensor to read. Each run gets its own processed cache next to its raw
-file. Two lines in that file choose what the scripts work on:
+file. The machine log is joined to each profile at the moment its cross-section left the nozzle (the sensor
+sits 0.5 m of belt downstream); `python profileProcessing.py --check-alignment <run>` checks that alignment
+against the data. Two lines in that file choose what the scripts work on:
 
 - `ACTIVE` — the one run processed and plotted by default;
 - `ACTIVE_RUNS` — several runs to look at together (empty = just `ACTIVE`). The heat-map then shows one

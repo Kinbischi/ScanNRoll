@@ -112,6 +112,37 @@ This project does not yet use formal version numbers; changes accumulate under
   the colour bar.
 - **PLC channels grouped by what they describe** (`plcData.PLC_GROUPS`: speed / flow / press / head / belt).
   `ALL_PLC_COLUMNS` follows that order in every plot; the heat map gives each group a labelled row (or two).
+- **Every PLC channel is now the machine state at deposition** (`plcData.join_plc_to_profiles`; all ten runs
+  reprocessed 2026-12-07). The sensor sits 0.5 m of belt downstream of the nozzle, so each channel — belt speed, pumps,
+  pressures, torque, mixing speed, belt height — is read when the scanned cross-section left the nozzle and
+  stored under its plain name. Before, only the belt speed and the mortar pump had a deposition copy
+  (`depositionSpeed`, `depositionPumpFlow`; both removed — `rollerbandSpeed` and `mortarPumpFlow` now hold exactly
+  those values), and every other channel was 0.5 m late (25 s at 0.02 m/s, 2.3 s at 0.22 m/s). The one scan-time
+  value is the new **`rollerbandSpeedAtScan`**: geometry only (the spacing between profiles), never offered in a
+  plot. Audit of every use of the scan-time speed: kept where it is geometry — `profile_advance_distances` (and
+  through it lengths, volumes, the 1 m windows, the break pieces, the shape arc-length, the 3D layouts incl. the
+  video scripts), "belt moving at the scan" in `printing_mask`, the scan readings of `deposition_levels`;
+  changed where it was not — `exportSegmentAreas` grouped the segments by the scan-time speed (now the speed at
+  deposition), `extrusionSpeed` / `drawRatio` / `pipePressureDifference` and the stepwise channels other than
+  the belt speed were scan-time (now deposition, their levels judged on the deposition clock). The plots no
+  longer offer the speed twice (stepwise x, proportionality subject); `regressionCheck` re-baselined. A profile
+  laid down before the log began (the first 0.5 m of a run, 0–2,772 per run) now has no PLC values at all
+  instead of scan-time ones. Checked on all ten reprocessed caches against a snapshot taken before: every field
+  equal except the intended changes — `rollerbandSpeedAtScan` / `rollerbandSpeed` / `mortarPumpFlow` hold exactly
+  the old `rollerbandSpeed` / `depositionSpeed` / `depositionPumpFlow`, `depositionTime` unchanged, the other
+  channels re-read, the shape features changed in exactly the predicted segments (necking removal: 2 / 5 / 8 in
+  May, 0 / 0 / 1 / 3 / 6 / 1 / 0 in September). May Exp1's stepwise numbers on the belt speed equal the old
+  `depositionSpeed` numbers for every geometry and break feature; `pipePressureDifference` moves slightly; the
+  shape features lose the two segments the neck rule had kept. `regressionCheck` baseline re-saved.
+  `--check-alignment` on the ten runs: nine OK; Exp3Good1 CHECK — its belt-stop estimate is unstable (656.0 s on
+  the raw data, 664.1 s on the cache; see TODO), while its bead delay (0.49 m) supports the 659 s used.
+- **`python profileProcessing.py --check-alignment <keys>`: both corrections of the join checked against the
+  data** — per processed run, the day's clock offset against the run's own belt-stop estimate and the 0.5 m
+  nozzle → sensor distance against what its clean speed steps imply (`plcData.estimate_nozzle_distance`: the
+  bead keeps its old cross-section until bead laid at the new speed arrives; (arrival − step) × new speed).
+  Writes nothing; each line ends in OK or CHECK. A step can be timed only with continuous bead on both sides: in
+  September the first sweep step gives 0.47 / 0.48 / 0.49 m (Exp1Good / Exp2Good1 / Exp3Good1) and 0.62 m
+  (Exp3Good2, a rupture right at the arrival); the May runs have no such step.
 
 ### Removed
 - **Necking removed completely** (`segmentShape.py`: the neck detector `_detect_necks` / `_neck_marker` /

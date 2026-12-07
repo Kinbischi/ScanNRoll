@@ -23,7 +23,7 @@ def _run(key: "str | None", material: "str | None", start_s: float, segment: lis
     profiles = []
     for i, is_segment in enumerate(segment):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed = p.depositionSpeed = speed
+        p.rollerbandSpeed = p.rollerbandSpeedAtScan = speed      # a sensor right at the nozzle: scan = deposition
         p.sensorTime = p.arrivalTime = p.depositionTime = start_s + i / RATE_HZ
         p.isSegment, p.experiment, p.material = bool(is_segment), key, material
         profiles.append(p)

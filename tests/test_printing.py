@@ -28,9 +28,9 @@ def _run(speed_of_time, duration_s: float, pump_of_time=lambda t: 1.03) -> list[
 
 
 def test_printing_needs_a_moving_belt_at_the_scan_and_a_running_pump_at_the_deposition() -> None:
-    def profile(speed, deposition_pump) -> profileData:
+    def profile(scan_speed, deposition_pump) -> profileData:
         p = profileData("p", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed, p.depositionPumpFlow = speed, deposition_pump
+        p.rollerbandSpeedAtScan, p.mortarPumpFlow = scan_speed, deposition_pump
         return p
     profiles = [profile(0.1, 1.03), profile(0.0, 1.03), profile(None, 1.03), profile(0.1, 0.0), profile(0.1, None)]
     # moving + pump on | belt standing | speed unknown | laid down with the pump off | pump state unknown
@@ -40,18 +40,18 @@ def test_printing_needs_a_moving_belt_at_the_scan_and_a_running_pump_at_the_depo
 def test_a_short_fast_burst_is_no_level_even_though_it_takes_long_to_pass_the_sensor() -> None:
     # 3 s at 0.25 m/s lay 0.75 m of bead, which then passes the sensor at 0.05 m/s for more than 5 s
     profiles = _run(lambda t: 0.25 if 60.0 <= t < 63.0 else 0.05, 130.0)
-    burst = np.array([p.depositionSpeed == 0.25 for p in profiles])
+    burst = np.array([p.rollerbandSpeed == 0.25 for p in profiles])
     scan_span_s = burst.sum() * SCAN_DT
     assert scan_span_s > 5.0                                  # it is under the sensor for long ...
     assert np.all(np.isnan(deposition_levels(profiles)[burst]))  # ... but the machine held it only 3 s
-    settled = np.array([p.depositionSpeed == 0.05 for p in profiles])
+    settled = np.array([p.rollerbandSpeed == 0.05 for p in profiles])
     assert np.all(deposition_levels(profiles)[settled] == 0.05)
 
 
 def test_a_slow_plateau_is_a_level_even_though_it_passes_the_sensor_quickly() -> None:
     # 10 s at 0.02 m/s lay 0.2 m of bead, which passes the sensor at 0.25 m/s in under a second
     profiles = _run(lambda t: 0.02 if 30.0 <= t < 40.0 else 0.25, 70.0)
-    slow = np.array([p.depositionSpeed == 0.02 for p in profiles])
+    slow = np.array([p.rollerbandSpeed == 0.02 for p in profiles])
     assert 0.0 < slow.sum() * SCAN_DT < 1.5
     assert np.all(deposition_levels(profiles)[slow] == 0.02)
 
@@ -60,7 +60,7 @@ def test_a_plateau_whose_bead_mostly_never_reaches_the_sensor_is_still_a_level()
     # 0.07 m/s is held for the last 10 s of the run; its bead needs 7.1 s to reach the sensor, so only what
     # was laid down in the first ~2.9 s of the plateau is ever scanned — the machine still held 0.07 for 10 s
     profiles = _run(lambda t: 0.2 if t < 30.0 else 0.07, 40.0)
-    slow = np.array([p.depositionSpeed == 0.07 for p in profiles])
+    slow = np.array([p.rollerbandSpeed == 0.07 for p in profiles])
     laid = np.array([p.depositionTime for p in profiles])[slow]
     assert 2.0 < laid.max() - laid.min() < 3.5
     assert np.all(deposition_levels(profiles)[slow] == 0.07)
@@ -68,7 +68,7 @@ def test_a_plateau_whose_bead_mostly_never_reaches_the_sensor_is_still_a_level()
 
 def test_profiles_without_a_deposition_reading_have_no_deposition_level() -> None:
     profiles = _run(lambda t: 0.1, 30.0)
-    unknown = np.array([p.depositionSpeed is None for p in profiles])
+    unknown = np.array([p.rollerbandSpeed is None for p in profiles])
     assert unknown.any() and not unknown.all()   # the first 5 s: laid down before the log began
     levels = deposition_levels(profiles)
     assert np.all(np.isnan(levels[unknown])) and np.all(levels[~unknown] == 0.1)
@@ -82,7 +82,7 @@ def test_levels_go_by_the_speed_at_deposition_and_the_pump_off_tail_is_no_print(
     # the 2.5 s after the speed step (0.5 m at 0.2 m/s) still show bead laid down at 0.1 m/s
     after_step = (times > 40.1) & (times < 42.4)
     assert np.all(level[after_step] == 0.1)
-    assert all(p.rollerbandSpeed == 0.2 for p, after in zip(profiles, after_step) if after)  # scanned at 0.2
+    assert all(p.rollerbandSpeedAtScan == 0.2 for p, after in zip(profiles, after_step) if after)  # scanned at 0.2
     # bead laid down after pump-off (70 s) reaches the sensor 2.5 s later: no print
     tail = times > 72.6
     assert not printing[tail].any()

@@ -29,8 +29,9 @@ def _run(key: str, start_s: float, speeds: list[tuple[float, float]], segment: l
     profiles = []
     for i, (v, is_segment) in enumerate(zip(speed, segment)):
         p = profileData(f"profile_{i:06d}", np.zeros(1), np.zeros(1))
-        p.rollerbandSpeed, p.isSegment = float(v), bool(is_segment)
-        p.sensorTime = p.arrivalTime = start_s + i / RATE_HZ
+        p.rollerbandSpeed = p.rollerbandSpeedAtScan = float(v)   # a sensor right at the nozzle: scan = deposition
+        p.isSegment = bool(is_segment)
+        p.sensorTime = p.arrivalTime = p.depositionTime = start_s + i / RATE_HZ
         p.experiment = key
         profiles.append(p)
     return profiles
