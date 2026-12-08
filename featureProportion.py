@@ -54,7 +54,7 @@ _AXES_MODES = ("linear", "log-log")  # scatter axes scale (log-log draws the fit
 # run features first, then the per-profile geometry + PLC channels (median-aggregated per segment). All must
 # be in FEATURE_DISPLAY (for the unit factor). Order sets the radio order.
 PROPORTION_SUBJECTS: tuple[str, ...] = (
-    "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength", "segmentHeadOvershoot",
+    "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",
     "segmentVolume", "segmentLength",
     "widthOuter", "widthFlank", "heightP95", "areaShoelace",
     BELT_SPEED, "drawRatio",

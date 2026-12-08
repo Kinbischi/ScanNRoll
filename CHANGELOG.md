@@ -58,13 +58,39 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Segment phasing reworked** (`segmentShape.py`; all ten runs reprocessed).
+  - *The body starts where the cross-section has settled*: the later of where the area settles into ±15 % of its
+    level (as before) and where the outer width settles into ±10 % of its own level (`SEGMENT_BODY_WIDTH_BAND`),
+    each for 3 mm. Width is the steadier signal (IQR 5 % of its median in the middle of a segment, area 10 %), so a
+    bead still spreading at its start stays out of the body; requiring the area too keeps May's ~50 % taller start
+    out of it (the head-bulge skip stays, renamed `HEAD_BULGE_FRAC`).
+  - *Along-belt windows in mm*: the median smoothing is 3 mm of belt (`SEGMENT_SHAPE_SMOOTH_MM`, at least 3
+    profiles) instead of 7 profiles (2.5–9 mm depending on belt speed and scan rate; 3 mm = the 7 profiles at May
+    0.10 m/s, where it was tuned); the rupture check's end window 3 mm instead of 1.5 mm (it held 2 profiles at
+    ≥ 0.13 m/s); the bead-delay check's filter 0.18 s of scanning (`plcData.ALIGN_SMOOTH_S`) instead of 31
+    profiles — still 31 in September, 41 in May. The across-track point counts stay (same sensor geometry in both
+    campaigns: 566 points, 0.111 / 0.120 mm).
+  - *Sort-out code 6 renamed "thick end / paper slip"* (`_STATUS_THICK_END`, heat-map label `thickEndPaperSlip`):
+    the segment ended at ≥ 40 % of its body level instead of thinning into a rupture — 7 of 1,016 analysed
+    segments, 5 followed by unusually long gaps; probably the paper slipping on the belt.
+  - *Effect* (dry run = reprocess, ten runs): 33 segments sorted out as "high width change" are now kept — 32 of
+    them in the VMA 1 % runs, whose "width change" was the spreading start; 1 kept segment becomes "high width
+    change", 1 "thick end"; plus the 16 zone changes of code 2 (below). Kept in both: September area thinning
+    −0.073 → −0.100 %/mm (median), width thinning −0.130 → −0.155, width steadiness −0.39 → −0.54 — the excluded
+    spreading start had diluted the taper; this comes from the body start, not the smoothing. May barely moves
+    (area thinning −0.177 → −0.187). Rupture features change in 5 % (May) / 14 % (Sept) of the segments, medians
+    by ≤ 0.2 mm / 1.3 mm². No September segment is sorted out as "high width change" any more (VMA 1 % runs
+    before: 3 / 10 / 20). Verified after the reprocess: every stored value of all ten runs equals the snapshot
+    taken before, except the shape fields, which equal the dry run exactly, and the removed columns;
+    `--check-alignment` unchanged (the bead-delay filter is still 31 profiles in September); regression baseline
+    re-saved (May Exp1: 107 → 104 kept segments — the two pieces in continuous zones and one now "high width").
 - **One definition of "continuous filament": the continuous zone replaces the 600 mm and 500 mm length rules.**
   - *Shape analysis* (`segmentShape.measure_segment_shape`): sort-out code 2 now means "the segment lies mostly
     (≥ 50 %, `CONTINUOUS_RUN_ZONE_SHARE`) in a continuous zone" instead of "longer than 600 mm"
     (`MAX_SEGMENT_LENGTH_MM` removed). A segment longer than the zone's 1 m window always lies in a zone, so no
     length limit remains; on the ten runs every segment over 600 mm lies in a continuous zone. Dry run on the
     caches: exactly 16 segments change to code 2 (12 kept, 3 high width change, 1 didn't rupture), nothing else.
-    **Needs a reprocess** (deferred by the user; see TODO).
+    **Needs a reprocess** — done for all ten runs together with the segment-phasing change (above).
   - *2D plots* (`featurePlcTrends`, `featureProportion`): one shared selection,
     `profileProcessingAlgorithms.analysis_runs`. Per segment: the kept segments only, for every segment value —
     `segmentLength` and `segmentVolume` too (before, every segment ≤ 500 mm counted, sorted out or not). Per gap:
@@ -184,6 +210,12 @@ This project does not yet use formal version numbers; changes accumulate under
   (Exp3Good2, a rupture right at the arrival); the May runs have no such step.
 
 ### Removed
+- **`segmentHeadOvershoot` and the "head" segment phase removed** (the stored field, `segmentSection` code 3 and
+  `PEAK_MARK_HALFWIDTH`, the heat-map "overshoot" button and `startup` row, the stepwise / proportionality
+  entries, the "head" layer of the 3D preprocessing cell; the video renderer in `VideoEditing/zoomInsert` draws the
+  former head band as "unclassified", in the same green as before). It was the start ramp's peak over the body
+  level, read only before the body start: September segments start thin and grow, so it came out negative on 98 %
+  of them (Exp1Good) — it measured the ramp, not a bulge. The start ramp stays unclassified.
 - **`isLongSegment` removed** (the stored per-profile "segment longer than 600 mm" flag, `classify_long_segments`,
   `MAX_SEGMENT_LENGTH_MM`, the heat-map `longSeg` button). It was identical to `segmentShapeStatus` 2 on every
   profile of the ten runs; its role passes to the continuous zone (see Changed). The heat map's "sortout" view

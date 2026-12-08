@@ -43,12 +43,11 @@ PROFILE_STEP = 1   # draw every Nth profile  (3D subsampling; points ~ total / (
 POINT_STEP = 2     # draw every Nth point
 VOXEL_SIZE = 10    # keep one point per cube of this edge (profile units, 0.01 mm; None = off) — see plottingClass
 
-# Per-segment shape features for the 2D stepwise plot (thinning / rupture / startup; one value per segment)
+# Per-segment shape features for the 2D stepwise plot (thinning / rupture; one value per segment)
 # — compared per speed level. The body steadiness values are heat-map-only (see
 # HEATMAP_FEATURES), so they are excluded here; the stepwise plot focuses on the thinning rates + geometry.
 SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
-                          "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",
-                          "segmentHeadOvershoot")
+                          "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength")
 
 # y-features for the stepwise feature-vs-PLC cell (+ the derived pipePressureDifference, per level).
 # Both width measures (flank/outer) and both heights (p95/smooth) are included, as in the heat map / other 2D plots.
@@ -62,7 +61,7 @@ PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSi
 # phase code and segmentShapeStatus colour all points. bodyThinning + segFlags expand to sub-panels; only
 # segmentShapeStatus is categorical.
 HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
-                    "segmentVolume", "segmentLength", "defectLength", "segmentHeadOvershoot",
+                    "segmentVolume", "segmentLength", "defectLength",
                     "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                     "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",
                     "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # did it rupture? -> segmentShapeStatus 6

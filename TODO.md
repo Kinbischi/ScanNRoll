@@ -52,14 +52,6 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [ ] **Heat-map selector label widths are estimated per character** (`_SELECTOR_CHAR_PX` = 11 px), which
       is slightly too narrow for labels with wide letters (`mixSpeed` touches its neighbour). The run
       labels use 13 px; the feature rows were left as they are.
-- [ ] **Reprocess all ten runs for the new sort-out code 2** (2026-12-07; the user will reprocess together with
-      further changes). The shape analysis now sorts out a segment lying mostly in a continuous zone instead of one
-      longer than 600 mm; the dry run on the caches changes exactly 16 segments to code 2 (12 kept, 3 high width
-      change, 1 didn't rupture — pieces between occasional ruptures at May 0.06 and Sept 0.10–0.12 m/s), nothing
-      else. Until then the old caches still hold the > 600 mm status, so those 12 kept segments still appear in the
-      plots' segment values (in the "continuous" zone choice), and the dead `isLongSegment` column stays in them
-      (the loader skips it). After the reprocess: `regressionCheck.py compare` (expect those statuses + the
-      missing `isLongSegment` / `segmentRuptures` columns), then `save --overwrite`.
 - [ ] **Show the continuous zone per speed** (`isContinuousZone`, 2026-12). Decided to wait: options are a
       shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a per-speed
       value "continuous share of the printed length" (e.g. drawn like the pooled ◆ of the break features).
@@ -123,15 +115,16 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       are 13–14 mm high against the 2.5 mm filament threshold; the filament sits 4 mm off the scan centre,
       well inside the positional prior). The sensor geometry equals May's (566 points, 120 µm spacing,
       67 mm scan width), so the rules counted in POINTS mean the same; the scan rate is 164–166 Hz against
-      226 Hz in May, so the rules counted in PROFILES (`SEGMENT_SHAPE_SMOOTH` = 7,
-      `PEAK_MARK_HALFWIDTH` = 5) reach 1.37× further in mm at the same belt speed.
+      226 Hz in May, so the rules counted in PROFILES reached 1.37× further in mm at the same belt speed
+      (resolved 2026-12-07: the segment smoothing is now 3 mm, `PEAK_MARK_HALFWIDTH` is gone).
       Things that differ from May and may deserve a per-material look later:
       - *Residue between segments stays floor.* A thin trail (1–2 mm high) is left on the paper between
         segments; it is below the 2.5 mm seed threshold, so those profiles count as flat / defect. Share of
         flat profiles with points above 1.5 mm: May 7.5 %; September 11–18 %, Exp2Good2 30 %, Exp3Good1 52 %.
       - *`widthFlank` is missing more often:* on 5.6–9.2 % of filament profiles against 1.8 % in May.
-      - *"High width change" sort-out hits the VMA 1 % runs:* 3 / 10 / 20 segments in Exp3Good1 / Good2 /
-        Good3Inverse, none in the other runs (`WIDTH_CHANGE_MAX_FRAC` = 0.40 was tuned on May).
+      - *"High width change" sort-out hit the VMA 1 % runs:* 3 / 10 / 20 segments in Exp3Good1 / Good2 /
+        Good3Inverse. Resolved 2026-12-07: their "width change" was the bead still spreading at the start; since
+        the body starts where the width has settled, no September segment is sorted out for it (May Exp1: 2).
       - *Exp2Good1 has a disturbed stretch (≈15–45 s, the 0.10 m/s plateau):* the paper lifts by up to 5 mm
         at the scan edges, the filament wanders ~5 mm sideways and two blobs pass (up to 950 mm² against a
         normal ~190 mm²). Its last 193 s are a standing belt, and the 0.22 m/s plateau is almost empty.

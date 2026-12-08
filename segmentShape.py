@@ -2,31 +2,35 @@
 
 ================================ SEGMENT PROCESSING SUMMARY ================================
 A *segment* is a maximal run of `isSegment` profiles (cleaned filament, from `clean_flat_runs`). A printed
-filament typically starts a bit wide, thins slightly along a plateau, then ruptures abruptly at the end.
+filament typically starts with a short ramp, thins slightly along a plateau, then ruptures abruptly at the end.
 `measure_segment_shape` turns each segment into one signal and measures that behaviour.
 
 THE SIGNAL
   S(s) = `areaShoelace` (filament cross-section) per profile, vs s = along-path arc-length in mm
-  (cumulative `profile_advance_distances`, physical from `rollerbandSpeed`). S is median-smoothed over
-  `SEGMENT_SHAPE_SMOOTH` (7) profiles so a single jittery profile can't distort it, while the ~5-15 mm
-  rupture cliff stays sharp. `bodyLevel` = the median of S over the middle 20-80 % of the segment
-  (`SEGMENT_BODYLEVEL_WINDOW`) = the reference "normal" cross-section, used to normalise the features.
+  (cumulative `profile_advance_distances`, physical from `rollerbandSpeedAtScan`). S — and the outer width and
+  the height, smoothed alike — is median-smoothed over `SEGMENT_SHAPE_SMOOTH_MM` (3 mm of belt, at least
+  `SEGMENT_SHAPE_SMOOTH_MIN` profiles: a window in mm, so every belt speed and scan rate is smoothed alike — 7
+  profiles at May 0.10 m/s, where the analysis was tuned, 3 at September 0.22 m/s) so a single jittery profile
+  can't distort it, while the ~10-20 mm rupture cliff stays sharp (a median filter keeps a monotone cliff).
+  `bodyLevel` = the median of S over the middle 20-80 % of the segment (`SEGMENT_BODYLEVEL_WINDOW`) = the
+  reference "normal" cross-section, used to normalise the features.
 
-PARTITIONING (all boundaries derived on the ±`SEGMENT_BODY_BAND` (15 %) plateau band, so the debug flag
-matches exactly what the features use). Along one segment:
-  start ramp ─▶ [overshoot peak] ─▶ BODY plateau ─▶ (shoulder) ─▶ RUPTURE cliff
-  - body_start = where the signal first settles into the band and stays for `SETTLE_SPAN_MM` (3 mm)
-    (`_settle_index`). Only a prominent *leading* overshoot — a bulge > the band above body within the first
-    `HEAD_OVERSHOOT_FRAC` of the segment — is skipped first; a segment with no/little overshoot (or a
-    mid-segment dome/spike) settles from the start, so its body isn't pushed late.
-  - BODY = the plateau: body_start .. body_end, where body_end = the last in-band point held back at least
+PARTITIONING (boundaries derived on plateau bands around the body levels, so the debug flag matches exactly
+what the features use). Along one segment:
+  start ramp ─▶ BODY plateau ─▶ (shoulder) ─▶ RUPTURE cliff
+  - body_start = where the cross-section has settled: the later of where the area settles into its band
+    (±`SEGMENT_BODY_BAND`, 15 %) and where the outer width settles into ±`SEGMENT_BODY_WIDTH_BAND` (10 %) of its
+    own body level, each staying there for `SETTLE_SPAN_MM` (3 mm) (`_settle_index`). For each signal a
+    prominent *leading* bulge — more than its band above the level within the first `HEAD_BULGE_FRAC` of the
+    segment — is skipped first (May segments start ~50 % taller; that bulge must not count as body); a signal
+    with no/little bulge (or a mid-segment dome/spike) settles from the start, so the body isn't pushed late.
+  - BODY = the plateau: body_start .. body_end, where body_end = the last area-in-band point held back at least
     `SEGMENT_BODY_RUPTURE_MARGIN_MM` (3 mm) before the cliff top (or the segment end if it never ruptures),
     so the pre-rupture roll-off stays out of the taper fit. The taper is fit over this plateau.
   - rupture_start = the top of the terminal cliff: the steepest descent in the segment's back half, walked
     left to where the slope is still >= `RUPTURE_START_GFRAC` of that peak steepness (`_rupture_start`).
-  - A segment "ruptures" only if its end level (median over the last `SEGMENT_END_SPAN_MM`, 1.5 mm) is
-    < `RUPTURE_GATE_FRAC` (40 %) of bodyLevel; otherwise it ended thick (truncated) and the rupture
-    features are NaN.
+  - A segment "ruptures" only if its end level (median of S over the last `SEGMENT_END_SPAN_MM`, 3 mm) is
+    < `RUPTURE_GATE_FRAC` (40 %) of bodyLevel; otherwise it ended thick (sort-out 6).
   - The start ramp and the body->rupture shoulder are NOT used by any feature -> left unclassified.
 
 THE FEATURES (broadcast onto every profile of the segment, like segmentVolume; physical units):
@@ -37,22 +41,26 @@ THE FEATURES (broadcast onto every profile of the segment, like segmentVolume; p
                                           level x100 (negative = thinning). Robust median-slope fit.
       `segmentBodyAreaSteadiness`/ `...WidthSteadiness`/ `...HeightSteadiness` (-1..1)
                                           Spearman(signal, s) over the body: -1 = steadily thinning, ~0 = wavy.
-  - `segmentHeadOvershoot` (%)            peak of the start ramp over bodyLevel = the initial bulge height.
   - `segmentCriticalArea` (mm^2)          S at rupture_start = the cross-section at which failure begins
                                           (a lower bound: the last cross-section still detected as filament).
   - `segmentCriticalWidth` (mm)           widthOuter at rupture_start = the outer width at that same profile
                                           (the width analogue of segmentCriticalArea).
   - `segmentRuptureLength` (mm)           arc-length rupture_start .. end = the cliff length (short = snap).
-  - `segmentSection` (1/2/3, else NaN)    per-profile DEBUG flag (varies within the segment): 1 body,
-                                          2 rupture, 3 a small band around the overshoot peak; the start
-                                          ramp + shoulder are NaN. Shows exactly the regions used above.
+  - `segmentSection` (1/2, else NaN)      per-profile DEBUG flag (varies within the segment): 1 body,
+                                          2 rupture; the start ramp + shoulder are NaN. Shows exactly the
+                                          regions used above.
+  (`segmentHeadOvershoot`, the start ramp's peak over the body level, was removed 2026-12: September
+  segments start thin and grow, so it came out negative on 98 % of them — it measured the ramp, not a bulge.)
 
 WEIRD-SEGMENT SORT-OUT (`segmentShapeStatus`, a per-segment 0-6 DEBUG code; the shape features above are set
 only for status 0 = KEPT, so weird segments drop out of the thinning plots but you can SEE why each is out):
   0 kept | 1 too short (< 50 mm) | 2 continuous filament (mostly in a continuous zone, `isContinuousZone`) |
   3 degenerate (no body) | 4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
   5 high width change (outer width swings > `WIDTH_CHANGE_MAX_FRAC` of the body width across the body:
-    turbulent/spreading, so the area taper misleads) | 6 didn't rupture (ended thick / truncated).
+    turbulent/spreading, so the area taper misleads) |
+  6 thick end, paper slip (it ended at >= `RUPTURE_GATE_FRAC` of its body level instead of thinning into a
+    rupture: 7 of 1,016 analysed segments in 2026-12, often followed by an unusually long gap — probably the
+    paper slipping on the belt, a set-up issue).
   The stored length/volume stay on every segment, but the plots read every per-segment value — length and
   volume included — from kept segments only (`profileProcessingAlgorithms.analysis_runs`).
 
@@ -71,8 +79,12 @@ WHY THESE CHOICES (validated on 120 real Exp1 segments):
     did this job; it caught no segment the zone misses).
   - The body ends `SEGMENT_BODY_RUPTURE_MARGIN_MM` before the cliff so the pre-rupture roll-off does not bias
     the taper (previously body_end could touch the cliff top, or run to the last profile on a non-rupturing run).
-  - Everything is arc-length (mm) based, so the features are speed-robust; a segment's median speed and the
+  - Everything is arc-length (mm) based — the smoothing window too (since 2026-12; it was 7 profiles, 2.5-9 mm
+    depending on speed and scan rate) — so the features are speed-robust; a segment's median speed and the
     per-run aggregation live in the feature-vs-PLC stepwise plot (compare rupture/thinning vs belt speed).
+  - The body starts where the WIDTH has settled too (2026-12): width is the steadier signal (IQR 5 % of its
+    median in the middle of a segment, area 10 %), so a bead still spreading at its start stays out of the
+    body; requiring the area as well keeps May's tall start out of it.
 ============================================================================================
 
 Sits one layer above `profileProcessingAlgorithms` (reuses its run helpers + physical spacing); composed
@@ -95,16 +107,17 @@ from profileProcessingAlgorithms import (
 )
 
 AREA_UNITS_TO_MM2 = 1e-4          # 1 area unit (profile-unit^2) = 1e-4 mm^2 (matches FEATURE_DISPLAY areaShoelace)
-SEGMENT_SHAPE_SMOOTH = 7          # median-filter window (profiles) for the along-segment cross-section signal
+SEGMENT_SHAPE_SMOOTH_MM = 3.0     # median-filter window along the segment (mm of belt) for the area / width / height signals
+SEGMENT_SHAPE_SMOOTH_MIN = 3      # ... but at least this many profiles (the window is always an odd profile count)
 SEGMENT_BODYLEVEL_WINDOW = (0.20, 0.80)  # arc-length fraction the robust body level (median scalar) is taken over
 SEGMENT_BODY_BAND = 0.15          # the body plateau = where |A - body| <= this fraction of body (settle-in + body-end)
-SETTLE_SPAN_MM = 3.0             # the body starts where A first stays inside the band for this many mm (sustained)
-HEAD_OVERSHOOT_FRAC = 0.25        # a head overshoot is a prominent bulge within this leading fraction; only then is the body started after it (a mid-segment dome/spike is NOT treated as an overshoot -> body starts early)
+SEGMENT_BODY_WIDTH_BAND = 0.10    # the width has settled when within this fraction of its own body level (quieter than area)
+SETTLE_SPAN_MM = 3.0             # a signal has settled where it first stays inside its band for this many mm (sustained)
+HEAD_BULGE_FRAC = 0.25            # a head bulge is a prominent peak within this leading fraction; only then does the settle search start after it (a mid-segment dome/spike is NOT a head bulge -> body starts early)
 RUPTURE_START_GFRAC = 0.25        # cliff top: walk left from the steepest descent while slope <= this fraction of it
-RUPTURE_GATE_FRAC = 0.40          # a segment "ruptures" if its end level < this * body level (else it ended thick)
-SEGMENT_END_SPAN_MM = 1.5         # end level = median of the signal over the last this-many mm
+RUPTURE_GATE_FRAC = 0.40          # a segment "ruptures" if its end level < this * body level (else: thick end, sort-out 6)
+SEGMENT_END_SPAN_MM = 3.0         # end level = median of the signal over the last this-many mm (a few profiles at every speed)
 SEGMENT_BODY_RUPTURE_MARGIN_MM = 3.0  # the body plateau must end at least this far before the cliff top / segment end (keeps the pre-rupture roll-off out of the taper fit)
-PEAK_MARK_HALFWIDTH = 5           # profiles each side of the overshoot peak flagged in segmentSection (survives decimation)
 # Which segments are shape-analysed. Below SEGMENT_SHAPE_MIN_LENGTH_MM (physical arc-length) a segment is too
 # short to shape-analyse stably (its taper is noisy); a segment lying mostly in a continuous zone
 # (`profileProcessingAlgorithms.in_continuous_zone`) is a piece of continuous filament, not a discrete segment.
@@ -116,17 +129,25 @@ MIN_BODY_LENGTH_MM = 15.0        # sort out if the body plateau is shorter than 
 WIDTH_CHANGE_MAX_FRAC = 0.40     # sort out if (max-min widthOuter over the body) / body width exceeds this
 
 # segmentSection phase codes (NaN elsewhere = start ramp + shoulder, unused by any feature):
-_SECTION_BODY, _SECTION_RUPTURE, _SECTION_PEAK = 1.0, 2.0, 3.0
+_SECTION_BODY, _SECTION_RUPTURE = 1.0, 2.0
 
 # segmentShapeStatus codes: 0 = kept (shape-analysed); 1-6 = sorted out of the shape analysis, with the reason.
 _STATUS_KEPT, _STATUS_TOO_SHORT, _STATUS_CONTINUOUS = SEGMENT_KEPT_STATUS, 1.0, 2.0
-_STATUS_DEGENERATE, _STATUS_TINY_BODY, _STATUS_HIGH_WIDTH, _STATUS_NO_RUPTURE = 3.0, 4.0, 5.0, 6.0
+_STATUS_DEGENERATE, _STATUS_TINY_BODY, _STATUS_HIGH_WIDTH, _STATUS_THICK_END = 3.0, 4.0, 5.0, 6.0
 
 _SEGMENT_SHAPE_FIELDS = ("segmentBodyAreaThinning", "segmentBodyAreaSteadiness",
                          "segmentBodyWidthThinning", "segmentBodyWidthSteadiness",
                          "segmentBodyHeightThinning", "segmentBodyHeightSteadiness",
-                         "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",
-                         "segmentHeadOvershoot")
+                         "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength")
+
+
+def _smoothing_window(spacing_mm: float) -> int:
+    """Odd median-filter window (profiles) spanning `SEGMENT_SHAPE_SMOOTH_MM` of belt at a profile spacing of
+    `spacing_mm` (mm), at least `SEGMENT_SHAPE_SMOOTH_MIN`."""
+    if not np.isfinite(spacing_mm) or spacing_mm <= 0:
+        return SEGMENT_SHAPE_SMOOTH_MIN | 1
+    return max(SEGMENT_SHAPE_SMOOTH_MIN, round(SEGMENT_SHAPE_SMOOTH_MM / spacing_mm)) | 1
+
 
 def _median_smooth(y: np.ndarray, window: int) -> np.ndarray:
     """Centred nan-aware median filter (window in samples): each output is the median of the finite
@@ -151,31 +172,32 @@ def _nearest_finite(arr: np.ndarray, i: int) -> float:
                 return float(arr[j])
     return np.nan
 
-def _settle_index(s: np.ndarray, A: np.ndarray, body: float) -> "int | None":
-    """Body-start index: the first point where the smoothed signal enters and stays within
-    SEGMENT_BODY_BAND of the body level for SETTLE_SPAN_MM (where it settles onto the plateau).
+def _settle_index(s: np.ndarray, sig: np.ndarray, level: float, band_frac: float) -> "int | None":
+    """Index where the smoothed signal `sig` has settled: the first point where it enters and stays within
+    `band_frac` of its body `level` for SETTLE_SPAN_MM (where it settles onto the plateau). None if it never does.
 
-    Only a genuine *head overshoot* — a prominent bulge (> the band above body) within the leading
-    HEAD_OVERSHOOT_FRAC of the segment — makes the search start *after* the bulge, so the overshoot isn't
-    counted as body. A segment with no/little overshoot (or whose maximum is a mid-segment dome or a stray
-    spike) is scanned from the start, so its body isn't pushed late by a peak that isn't a leading overshoot.
+    Only a genuine *head bulge* — a prominent peak (> the band above the level) within the leading
+    HEAD_BULGE_FRAC of the segment — makes the search start *after* the bulge, so the bulge isn't counted as
+    body. A signal with no/little bulge (or whose maximum is a mid-segment dome or a stray spike) is scanned from
+    the start, so the body isn't pushed late by a peak that isn't a leading bulge. Used for the area and the
+    outer width; the body starts where both have settled.
     """
     L = s[-1]
-    finite = np.isfinite(A)
-    band = SEGMENT_BODY_BAND * body
-    early = np.flatnonzero((s <= HEAD_OVERSHOOT_FRAC * L) & finite)
+    finite = np.isfinite(sig)
+    band = band_frac * level
+    early = np.flatnonzero((s <= HEAD_BULGE_FRAC * L) & finite)
     scan_from = 0
     if early.size:
-        peak = int(early[np.argmax(A[early])])
-        if A[peak] - body > band:            # a prominent leading bulge -> start the body after it
+        peak = int(early[np.argmax(sig[early])])
+        if sig[peak] - level > band:         # a prominent leading bulge -> settle only after it
             scan_from = peak
     for i in range(scan_from, s.size):
-        if finite[i] and abs(A[i] - body) <= band:
+        if finite[i] and abs(sig[i] - level) <= band:
             j = i
             while j < s.size and s[j] - s[i] < SETTLE_SPAN_MM:
                 j += 1
-            window = A[i:j][np.isfinite(A[i:j])]
-            if window.size and np.all(np.abs(window - body) <= band):
+            window = sig[i:j][np.isfinite(sig[i:j])]
+            if window.size and np.all(np.abs(window - level) <= band):
                 return i
     return None
 
@@ -218,18 +240,17 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     outer-width signal W(s) and height signal H(s) (arc-length s in mm). Returns:
 
     - `status`: a `segmentShapeStatus` code (`_STATUS_*`) — 0 kept, else the reason it was sorted out of
-      the shape analysis (3 degenerate, 4 tiny body, 5 high width change, 6 didn't rupture).
+      the shape analysis (3 degenerate, 4 tiny body, 5 high width change, 6 thick end / paper slip).
     - `values`: the thinning/shape features (physical units) — the area/width/height thinning + steadiness
-      pairs, the overshoot and the two rupture features — only for a KEPT segment, else None.
+      pairs and the rupture features — only for a KEPT segment, else None.
     - `sections`: the per-profile `segmentSection` phase code array — only for a KEPT segment, else None.
 
-    Regions (all detected on the ±SEGMENT_BODY_BAND plateau band, so the flag matches what the features
-    use): the **body** = the plateau from `body_start` (where the ramp settles into the band) to
-    `body_end` (last in-band point, held SEGMENT_BODY_RUPTURE_MARGIN_MM before the cliff top / segment end);
-    the **rupture** = `[rupture_start, end]` (cliff); the **start** ramp `[0, body_start)` and the
-    **shoulder** `[body_end, rupture_start)` are left unclassified (NaN). The overshoot **peak** (a small
-    band around the highest point of the start ramp, which `segmentHeadOvershoot` reads) is flagged
-    separately. `bodyLevel` is a fixed-window (20-80%) robust median scalar.
+    Regions (detected on the plateau bands, so the flag matches what the features use): the **body** = the
+    plateau from `body_start` (where both the area — ±SEGMENT_BODY_BAND — and the outer width —
+    ±SEGMENT_BODY_WIDTH_BAND — have settled) to `body_end` (last area-in-band point, held
+    SEGMENT_BODY_RUPTURE_MARGIN_MM before the cliff top / segment end); the **rupture** = `[rupture_start, end]`
+    (cliff); the **start** ramp `[0, body_start)` and the **shoulder** `[body_end, rupture_start)` are left
+    unclassified (NaN). The body levels are fixed-window (20-80%) robust median scalars.
     """
     L = float(s[-1])
     finite = np.isfinite(A)
@@ -241,6 +262,8 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     if not np.isfinite(body) or body <= 0:
         return _STATUS_DEGENERATE, None, None
     band = SEGMENT_BODY_BAND * body
+    w_win = W[bmask][np.isfinite(W[bmask])]
+    w_level = float(np.median(w_win)) if w_win.size else np.nan  # the width's own body level
 
     # rupture gate + cliff top (needed before the body, since the body ends where the plateau meets the cliff)
     etail = finite & (s >= L - SEGMENT_END_SPAN_MM)
@@ -248,9 +271,13 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     ruptures = bool(np.isfinite(end_level) and end_level < RUPTURE_GATE_FRAC * body)
     rupture_start = _rupture_start(s, A) if ruptures else None
 
-    # body plateau = within the band, from body_start (ramp settles in) to body_end, held back at least
-    # SEGMENT_BODY_RUPTURE_MARGIN_MM before the cliff top (or the segment end, if it never ruptures).
-    body_start = _settle_index(s, A, body)
+    # body plateau = within the band, from body_start (area AND width have settled) to body_end, held back at
+    # least SEGMENT_BODY_RUPTURE_MARGIN_MM before the cliff top (or the segment end, if it never ruptures).
+    # A segment without any width value settles on the area alone.
+    body_start = _settle_index(s, A, body, SEGMENT_BODY_BAND)
+    if body_start is not None and np.isfinite(w_level) and w_level > 0:
+        width_start = _settle_index(s, W, w_level, SEGMENT_BODY_WIDTH_BAND)
+        body_start = None if width_start is None else max(body_start, width_start)
     body_end = None
     if body_start is not None:
         end_bound = (s[rupture_start] if rupture_start is not None else L) - SEGMENT_BODY_RUPTURE_MARGIN_MM
@@ -265,7 +292,7 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     if idx.size < 5:
         return _STATUS_DEGENERATE, None, None
 
-    # --- weird-segment sort-out (priority: tiny body -> high width change -> didn't rupture) ---
+    # --- weird-segment sort-out (priority: tiny body -> high width change -> thick end) ---
     if float(s[body_end] - s[body_start]) < MIN_BODY_LENGTH_MM:
         return _STATUS_TINY_BODY, None, None       # plateau too short -> unreliable taper
     w_body = W[idx][np.isfinite(W[idx])]
@@ -274,26 +301,17 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
         if w_med > 0 and (w_body.max() - w_body.min()) / w_med > WIDTH_CHANGE_MAX_FRAC:
             return _STATUS_HIGH_WIDTH, None, None  # turbulent / spreading width over the body
     if not ruptures:
-        return _STATUS_NO_RUPTURE, None, None      # ended thick (truncated), not a real segment life
+        return _STATUS_THICK_END, None, None       # ended thick (probably paper slip), not a drawn rupture
 
-    # --- KEPT: compute the thinning family (area/width/height) + rupture + overshoot + the section flag ---
+    # --- KEPT: compute the thinning family (area/width/height) + rupture + the section flag ---
     out: dict[str, float] = {}
     # body thinning family: the same taper measured on area, width (widthOuter) and height (heightP95) over the
     # body plateau `idx`, each normalised by its own body level (median over the 20-80% window `bmask`).
     out["segmentBodyAreaThinning"], out["segmentBodyAreaSteadiness"] = _thinning_pair(A, s, idx, body)
-    w_win = W[bmask][np.isfinite(W[bmask])]
-    out["segmentBodyWidthThinning"], out["segmentBodyWidthSteadiness"] = _thinning_pair(
-        W, s, idx, float(np.median(w_win)) if w_win.size else np.nan)
+    out["segmentBodyWidthThinning"], out["segmentBodyWidthSteadiness"] = _thinning_pair(W, s, idx, w_level)
     h_win = H[bmask][np.isfinite(H[bmask])]
     out["segmentBodyHeightThinning"], out["segmentBodyHeightSteadiness"] = _thinning_pair(
         H, s, idx, float(np.median(h_win)) if h_win.size else np.nan)
-    # overshoot: the peak of the start ramp [0, body_start) vs body
-    peak = None
-    if body_start > 0:
-        ramp = np.arange(0, body_start)[finite[:body_start]]
-        if ramp.size:
-            peak = int(ramp[np.argmax(A[ramp])])
-    out["segmentHeadOvershoot"] = 100.0 * (float(A[peak]) - body) / body if peak is not None else np.nan
     # rupture (a KEPT segment ruptured): critical cross-section + outer width at the cliff top + the cliff length
     if rupture_start is not None:
         out["segmentCriticalArea"] = _nearest_finite(A, rupture_start) * AREA_UNITS_TO_MM2    # mm^2
@@ -302,13 +320,11 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     else:
         out["segmentCriticalArea"] = out["segmentCriticalWidth"] = out["segmentRuptureLength"] = np.nan
 
-    # per-profile section flag: NaN start/shoulder; body; rupture; a peak band around the overshoot point
+    # per-profile section flag: NaN start ramp / shoulder; body; rupture
     sections = np.full(s.size, np.nan)
     sections[body_start:body_end + 1] = _SECTION_BODY
     if rupture_start is not None:
         sections[rupture_start:] = _SECTION_RUPTURE
-    if peak is not None:  # small band so it survives heat-map decimation; clamped to the start ramp
-        sections[max(0, peak - PEAK_MARK_HALFWIDTH): min(body_start, peak + PEAK_MARK_HALFWIDTH + 1)] = _SECTION_PEAK
     return _STATUS_KEPT, out, sections
 
 def measure_segment_shape(profiles: list[profileData]) -> None:
@@ -331,12 +347,11 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     - `segmentCriticalArea` (mm^2)       cross-section at the rupture cliff top (last detected before failure)
     - `segmentCriticalWidth` (mm)        outer width at the rupture cliff top (same profile as criticalArea)
     - `segmentRuptureLength` (mm)        arc-length of the terminal cliff (short = abrupt snap)
-    - `segmentHeadOvershoot` (%)         the start ramp's peak, over the body level ("wider at the start")
-    - `segmentSection` (1/2/3, else NaN) per-profile phase flag for the heat map: 1 body, 2 rupture,
-                                         3 the overshoot-peak band; the start ramp + shoulder are NaN
+    - `segmentSection` (1/2, else NaN)   per-profile phase flag for the heat map: 1 body, 2 rupture; the start
+                                         ramp + shoulder are NaN
     - `segmentShapeStatus` (0-6)         per-segment sort-out reason (heat-map debug): 0 kept, 1 too short,
                                          2 continuous filament, 3 degenerate, 4 tiny body, 5 high width
-                                         change, 6 didn't rupture
+                                         change, 6 thick end (paper slip)
 
     Needs `isSegment` (clean_flat_runs) + `isContinuousZone` (classify_continuous_zones) + areaShoelace +
     widthOuter (measure_filament_area / width) + the PLC-joined spacing (profile_advance_distances). Run after
@@ -363,10 +378,11 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
             status, values, sections = _STATUS_TOO_SHORT, None, None
         elif in_continuous_zone(zone, run):
             status, values, sections = _STATUS_CONTINUOUS, None, None
-        else:
-            A = _median_smooth(area[run], SEGMENT_SHAPE_SMOOTH)
-            W = _median_smooth(width[run], SEGMENT_SHAPE_SMOOTH)
-            H = _median_smooth(height[run], SEGMENT_SHAPE_SMOOTH)
+        else:  # smoothing window: SEGMENT_SHAPE_SMOOTH_MM of belt at this segment's profile spacing
+            window = _smoothing_window(float(np.median(dist[run][1:])) * PROFILE_UNITS_TO_MM)
+            A = _median_smooth(area[run], window)
+            W = _median_smooth(width[run], window)
+            H = _median_smooth(height[run], window)
             status, values, sections = _segment_shape_values(s_mm, A, W, H)
         for local_i, i in enumerate(run):
             profiles[i].segmentShapeStatus = float(status)         # sort-out reason (broadcast per segment)

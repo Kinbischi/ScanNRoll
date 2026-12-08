@@ -84,7 +84,7 @@ def test_discrete_features_get_labelled_ticks() -> None:
     ticks = _discrete_ticks(profiles, values, ("isSegment", "segmentSection", "rollerbandSpeed", "mortarPumpFlow",
                                                "pressurePipeEnd", "viscoPump1_VMAflow"))
     assert ticks["isSegment"] == {0.0: "no", 1.0: "yes"}
-    assert sorted(ticks["segmentSection"].values()) == ["body", "head", "rupture"]
+    assert sorted(ticks["segmentSection"].values()) == ["body", "rupture"]
     assert ticks["rollerbandSpeed"] == {0.1: "0.10", 0.2: "0.20"}
     assert ticks["mortarPumpFlow"] == {0.0: "0", 1.03: "1.03"}
     assert "pressurePipeEnd" not in ticks and "viscoPump1_VMAflow" not in ticks  # numeric ticks stay

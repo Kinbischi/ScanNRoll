@@ -94,7 +94,8 @@ ALIGN_MAX_DISTANCE_M = 1.0      # the change is looked for within this much belt
 ALIGN_LEVEL_WINDOW_S = 3.0      # the old / new cross-section is taken over this long before / after (s)
 ALIGN_MIN_FILL = 0.8            # ... and both windows must be at least this share filament (a mostly continuous bead)
 ALIGN_MIN_AREA_CHANGE = 0.15    # a step counts only if the area changes by at least this share (a clear step)
-ALIGN_SMOOTH_PROFILES = 31      # rolling window (filament profiles) of the upper-quartile filter on the area
+ALIGN_SMOOTH_S = 0.18           # rolling window (s of scanning) of the upper-quartile filter on the area — 31
+                                # profiles at September's 167 Hz, 41 at May's 222 Hz (was a fixed 31 profiles)
 ALIGN_SMOOTH_QUANTILE = 75.0    # percentile of that filter and of the two levels: rupture cliffs and thin segment
                                 # ends (all downward) are ignored, the body cross-section is followed
 ALIGN_CONFIRM_S = 1.0           # the area must stay past halfway this long to count as arrived (s)
@@ -340,8 +341,11 @@ def estimate_nozzle_distance(profiles: list[profileData]) -> list[tuple[float, f
     area = np.array([p.areaShoelace if p.isSegment and p.areaShoelace is not None else np.nan for p in profiles],
                     float)
     results: list[tuple[float, float, float, float]] = []
-    if len(profiles) < 2 or not np.all(np.isfinite(t)):
+    if len(profiles) < 2 or not np.all(np.isfinite(t)) or t[-1] <= t[0]:
         return results
+    # the upper-quartile filter spans ALIGN_SMOOTH_S of scanning: profiles at this capture's mean scan rate (the
+    # capture-PC clock jitters from profile to profile, its span over the whole capture does not)
+    smooth = max(1, round(ALIGN_SMOOTH_S * (len(t) - 1) / float(t[-1] - t[0]))) | 1
     for k in np.flatnonzero((v[1:] != v[:-1]) & (v[1:] > 0.0) & (v[:-1] > 0.0)) + 1:
         v0, v1 = float(v[k - 1]), float(v[k])
         step = 0.5 * (t[k - 1] + t[k])
@@ -361,9 +365,9 @@ def estimate_nozzle_distance(profiles: list[profileData]) -> list[tuple[float, f
         if abs(a1 - a0) < ALIGN_MIN_AREA_CHANGE * max(a0, a1):
             continue  # too small a change to time it
         window = np.flatnonzero((t >= step) & (t <= reach) & np.isfinite(area))
-        if window.size < ALIGN_SMOOTH_PROFILES:
+        if window.size < smooth:
             continue
-        level = _rolling_percentile(area[window], ALIGN_SMOOTH_PROFILES, ALIGN_SMOOTH_QUANTILE)
+        level = _rolling_percentile(area[window], smooth, ALIGN_SMOOTH_QUANTILE)
         half = 0.5 * (a0 + a1)
         passed = level > half if a1 > a0 else level < half
         for i in np.flatnonzero(passed):  # the first passage that lasts ALIGN_CONFIRM_S

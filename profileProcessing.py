@@ -133,11 +133,11 @@ def main(key: str | None = None) -> None:
     # inter-profile distances, which depend on rollerbandSpeedAtScan — only populated by the PLC join above.
     measure_filament_volume(profiles)  # -> segmentVolume, sliceVolume
     measure_run_lengths(profiles)      # -> segmentLength (filament runs), defectLength (pure-floor runs)
-    # Per-segment shape (thinning / startup / rupture) along the print path; needs the cleaned segments
+    # Per-segment shape (thinning / rupture) along the print path; needs the cleaned segments
     # and the physical spacing, so it runs here alongside the other run-based measures. Analyses only
     # discrete segments: at least SEGMENT_SHAPE_MIN_LENGTH_MM long and not in a continuous zone.
     measure_segment_shape(profiles)    # -> segmentBody{Area,Width,Height}{Thinning,Steadiness}, segmentCriticalArea,
-                                       #    segmentRuptureLength, segmentHeadOvershoot, segmentSection
+                                       #    segmentRuptureLength, segmentSection
 
     # Provenance of the cache: which run it is and what it was built from (file attributes only).
     provenance = {"experiment": exp.key, "material": exp.material,

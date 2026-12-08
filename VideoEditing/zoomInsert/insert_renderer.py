@@ -30,8 +30,8 @@ class InsertScene:
         floor, _ = rl.layer_points(z_lo, z_hi, category="floor", **kw)
         layers = [("floor", floor, "saddlebrown")]
         if phases:
-            fil = np.vstack([rl.layer_points(z_lo, z_hi, category="profile", section=s, **kw)[0]
-                             for s in ("unclassified", "head")])
+            # (the old "head" phase — the overshoot band — was removed 2026-12; it was drawn green here anyway)
+            fil = rl.layer_points(z_lo, z_hi, category="profile", section="unclassified", **kw)[0]
             layers += [("fil", fil, "green"),
                        ("body", rl.layer_points(z_lo, z_hi, category="profile", section="body", **kw)[0], "royalblue"),
                        ("rup", rl.layer_points(z_lo, z_hi, category="profile", section="rupture", **kw)[0], "crimson")]

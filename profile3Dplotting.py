@@ -9,7 +9,7 @@ from profilePointsClass import profileData
 from profileProcessingAlgorithms import _is_segment, capture_ids, channel_levels, profile_advance_distances
 from vtkmodules.util.numpy_support import numpy_to_vtk
 from vtkmodules.vtkCommonDataModel import vtkCellArray
-from segmentShape import _SECTION_BODY, _SECTION_PEAK, _SECTION_RUPTURE
+from segmentShape import _SECTION_BODY, _SECTION_RUPTURE
 
 # Print-path layout (profile units, 1 unit = 0.01 mm), see compute_print_path_and_angle. "snake" folds the long
 # along-track strip into rows: straights of PATH_STRAIGHT_LENGTH joined by semicircular U-turns of PATH_TURN_RADIUS
@@ -19,9 +19,8 @@ PATH_STRAIGHT_LENGTH = 80000   # straight length between U-turns (800 mm)
 PATH_LAYOUTS = ("snake", "linear")  # plottingClass(path=...) choices
 
 # segmentSection phase codes (set by segmentShape.measure_segment_shape, on KEPT segments only) by display name, in
-# along-segment order. "head" is the band around the overshoot peak (exactly the region segmentHeadOvershoot reads),
-# not the whole start ramp; the rest of the ramp and the body->rupture shoulder carry no code ("unclassified").
-SEGMENT_SECTIONS: dict[str, float] = {"head": _SECTION_PEAK, "body": _SECTION_BODY, "rupture": _SECTION_RUPTURE}
+# along-segment order; the start ramp and the body->rupture shoulder carry no code ("unclassified").
+SEGMENT_SECTIONS: dict[str, float] = {"body": _SECTION_BODY, "rupture": _SECTION_RUPTURE}
 _SECTION_NAMES: dict[float | None, str] = {code: name for name, code in SEGMENT_SECTIONS.items()}  # code -> name (None / NaN: unclassified)
 
 # Heat-map feature display: feature -> (group, unit factor, unit label). 1 profile unit = 0.01 mm,
@@ -60,7 +59,6 @@ FEATURE_DISPLAY = {
     "segmentCriticalArea":      ("segmentCriticalArea", 1.0, "mm^2"),
     "segmentCriticalWidth":     ("segmentCriticalWidth", 1.0, "mm"),
     "segmentRuptureLength":     ("segmentRuptureLength", 1.0, "mm"),
-    "segmentHeadOvershoot":     ("segmentHeadOvershoot", 1.0, "%"),
     "segmentSection":           ("segmentSection", 1.0, ""),   # per-profile phase code (1/2/3); debug view
     "segmentShapeStatus":       ("segmentShapeStatus", 1.0, ""),  # per-segment sort-out reason (0-6); debug view
     # Per-profile 0/1 segmentation flags (share one 0-1 colour group; 1 = filament/segment = high colour):
@@ -95,7 +93,7 @@ FEATURE_DISPLAY = {
 # Codes are assumed contiguous (lo..hi); the palette below colours code `lo+i` with entry i.
 CATEGORICAL_FEATURES: dict[str, dict[int, str]] = {
     "segmentShapeStatus":   {0: "kept", 1: "too short", 2: "continuous", 3: "degenerate",
-                             4: "tiny body", 5: "high width", 6: "no rupture"},
+                             4: "tiny body", 5: "high width", 6: "thickEndPaperSlip"},
     # Only `segmentShapeStatus` (the sort-out reason) uses the multicolour checkbox grey-out panel — its
     # values are unordered category codes. Everything else (incl. the 0/1 flags, the phase code, and the
     # bodyThinning members) keeps the plain gradient rendering (viridis + colour bar) and is NOT listed here.
@@ -142,7 +140,7 @@ _VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now 
 # Heat-map point set per feature: the unified heat-map prebuilds one cloud per distinct point set and
 # swaps the visible one when the active feature changes. These features live on floor/gap profiles (no
 # filament points) so they are coloured over ALL points; every other feature colours the filament points.
-# `segmentSection` (the startup/body/rupture phase code) is coloured over ALL points too, so each segment's
+# `segmentSection` (the body/rupture phase code) is coloured over ALL points too, so each segment's
 # phase bands show full-width in the print context (off-segment = NaN).
 _ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousZone", "defectLength",
                                  "segmentSection", "segmentShapeStatus"})
@@ -212,7 +210,6 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # button (bodyThinning / segFlags) via `_selector_tokens`. Member ORDER here places the parent button.
     ("Segment", ("segmentVolume", "segmentLength", "defectLength",                    # run aggregates (top row)
                  "breakDensity", "breakFrequency",                                     # per belt piece (stepwise only)
-                 "segmentHeadOvershoot",                                               # startup phase
                  "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",       # body thinning \
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # rupture phase
@@ -229,7 +226,6 @@ FEATURE_UI: dict[str, tuple[str, str]] = {
     "segmentVolume":            ("runs", "seg vol"),     # run aggregates -> top row of the Segment category
     "segmentLength":            ("runs", "seg len"),
     "defectLength":             ("runs", "defect"),
-    "segmentHeadOvershoot":     ("startup", "overshoot"),
     "bodyThinning":             ("body", "Thinning"),      # parent token -> expands to the thinning/steadiness members ("body" is the row label)
     "segmentCriticalArea":      ("rupture", "critArea"),   # cross-section at the rupture start
     "segmentCriticalWidth":     ("rupture", "critWidth"),  # outer width at the same rupture profile
@@ -370,7 +366,7 @@ class plottingClass:
         (uses `floorMask`); None draws all points. Call twice with different category +
         colour to show floor vs filament in two colours.
 
-        section (profiles only): "head", "body" or "rupture" draws only the profiles in that segment
+        section (profiles only): "body" or "rupture" draws only the profiles in that segment
         phase (their `segmentSection` code, see SEGMENT_SECTIONS; only KEPT segments carry one), and
         "unclassified" the profiles with no phase code; None draws every profile. Combine with
         category="profile" for that phase's filament points.
@@ -921,7 +917,7 @@ class plottingClass:
         """Add a toggle button per feature in a single left-edge column, grouped under category headers
         (Geometry / Segment / PLC / Other). Related features share one row as `rowlabel [lbl] [lbl] …`
         to save height: FEATURE_DISPLAY colour pairs (width/area) as `measure [method] [method]`, the
-        segment-shape features by phase via FEATURE_UI (startup / body / rupture / runs / flags), and the
+        segment-shape features by phase via FEATURE_UI (body / rupture / runs / flags), and the
         PLC channels by `PLC_GROUPS` (speed / flow / pressure / head / belt), `_PLC_PER_ROW` per row with short
         labels; other features get a full-name row.
         Clicking one makes it the active feature and deselects the others (radio). Bottom-anchored
@@ -1258,7 +1254,7 @@ def get_profile_points_for_plot(profiles: list[profileData], profile_step: int =
     matches it are kept — a "gap" being a profile *not* in a cleaned filament segment
     (`~isSegment`); None = no such filter. If category is "floor" or "profile", only points
     of that category are kept (uses `floorMask`; ignored when it is None). If section is
-    "head", "body" or "rupture", only profiles in that segment phase are kept (their
+    "body" or "rupture", only profiles in that segment phase are kept (their
     `segmentSection` code, see SEGMENT_SECTIONS); "unclassified" keeps the profiles with no
     phase code; None = no such filter.
     """

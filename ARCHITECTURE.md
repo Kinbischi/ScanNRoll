@@ -43,7 +43,7 @@ The system has two halves that meet at an HDF5 file:
 | `rawProfileUdpCapturing.py` | Receive sensor UDP packets, parse the binary protocol (vectorised point parse), pair Z-profile + measurement blocks, write per-profile groups to HDF5 (tagged with `source_ip`, so multiple sensors share one file). Owns `MeasurementData` and a wire-format `ProfileDataRaw`. Tuned for sustained high-rate multi-sensor capture: enlarged UDP `SO_RCVBUF`, periodic (not per-profile) flush, throttled logging, optional `x`/`z` compression flag, and an automatic **warm-up pre-check** (`rawProfileCheckCapture.summarize`) that reports per-sensor NTP sync + completeness at startup. | Active (standalone) |
 | `profilePointsClass.py` | Defines the analysis `profileData` dataclass **only** — the pure data model, no processing logic and no project imports. Besides the measured fields it carries two run tags, `experiment` and `material`, set when a run is loaded for analysis and never stored. | Active |
 | `profileProcessingAlgorithms.py` | The processing functions that operate on lists of `profileData`: rotate, level, smooth, width detection, flatness flag, floor/filament categorisation, area, filament-segment volume, run lengths, segment-run cleanup, baseline fit, moving average (+ `FLATNESS_RMS_THRESHOLD`), the along-track spacing helper `profile_advance_distances` (shared with the 3D layout), and the shared definition of a **speed level** used by the per-speed plots: `plateau_levels(values, times)` (a stepwise channel's value counts as a level only where it is held for at least `MIN_LEVEL_DWELL_S`; ramp steps and blips are transients and belong to no level), `profile_times` (the per-profile scan clock), `channel_levels` (the per-speed plots' one entry point: a channel's levels judged on the deposition clock, the belt speed's via `deposition_levels` — on the belt-speed log around the deposition moment — and `drawRatio`'s as the belt-speed levels / the extrusion speed), and `printing_mask` — the one definition of the profiles the per-speed statistics are built on (belt moving at the scan, `IDLE_SPEED`; mortar pump on at the deposition, `PUMP_OFF_FLOW`), and `filament_span` — the belt between each run's first and last filament laid while printing (the empty belt when a print stops before the pump is logged off is no print; used by the break features), and the one **selection of the 2D plots' per-segment / per-gap statistics**, `analysis_runs` (the segments the shape analysis kept, `SEGMENT_KEPT_STATUS`; the gaps inside `filament_span`), with the zone choice (`ZONE_CHOICES`, `zone_mask`, `run_in_zone`, `in_continuous_zone` — a segment / gap belongs to the continuous zone when ≥ `CONTINUOUS_RUN_ZONE_SHARE` of its profiles do). `capture_ids` numbers the runs held in one list (from the `experiment` tag); `profile_advance_distances`, `_contiguous_runs(mask, group)` and `channel_levels` use it so that nothing measured along the profile sequence reaches from one run into the next. Imports only `profilePointsClass`. | Active |
-| `segmentShape.py` | `measure_segment_shape()` — per-segment shape features describing how a filament segment's cross-section evolves along the print path (startup bulge → body taper → abrupt rupture): the body thinning family `segmentBody{Area,Width,Height}{Thinning,Steadiness}` (fit over the ±band body plateau), `segmentCriticalArea` + `segmentCriticalWidth` + `segmentRuptureLength` (all read at the derivative-cliff **rupture start**), `segmentHeadOvershoot`, a per-segment sort-out code `segmentShapeStatus` (0 kept, 1–6 why not) and a per-profile `segmentSection` flag (1 body / 2 rupture / 3 overshoot-peak; start + shoulder NaN). Broadcast per segment like the run aggregates. Imports `profilePointsClass` + `profileProcessingAlgorithms` (run helpers + spacing). | Active |
+| `segmentShape.py` | `measure_segment_shape()` — per-segment shape features describing how a filament segment's cross-section evolves along the print path (start ramp → body taper → abrupt rupture): the body thinning family `segmentBody{Area,Width,Height}{Thinning,Steadiness}` (fit over the body plateau, which starts where both the area and the width have settled), `segmentCriticalArea` + `segmentCriticalWidth` + `segmentRuptureLength` (all read at the derivative-cliff **rupture start**), a per-segment sort-out code `segmentShapeStatus` (0 kept, 1–6 why not) and a per-profile `segmentSection` flag (1 body / 2 rupture; start ramp + shoulder NaN). Signals smoothed over 3 mm of belt (`SEGMENT_SHAPE_SMOOTH_MM`). Broadcast per segment like the run aggregates. Imports `profilePointsClass` + `profileProcessingAlgorithms` (run helpers + spacing). | Active |
 | `profileLoading.py` | `load_profiles()` / `save_profiles()` — read/write `profileData` to HDF5. `save_profiles` writes the processed cache as a **columnar table** (padded `[N,L]` points, `[N,2]` index pairs, `[N]` scalar columns, names) for fast bulk loading; `load_profiles` reads that, and reads raw acquisition files (`x`/`z` + `arrival_time`, rest ignored), but **rejects** an old per-group *processed* cache with a "reprocess" error. `read_file_attrs()` returns file-level attributes (e.g. `raw_start`/`raw_end`). For a raw **multi-sensor** capture, `load_profiles(..., source_ip=)` / `count_profiles(..., source_ip=)` select one sensor by its `source_ip` attribute (its profiles are interleaved with the other sensors'; `start`/`end` then index that sensor's own sequence); the default None reads every profile, as for a single-sensor capture, and a sensor with no profiles in the file raises. `load_profiles(..., scalars_only=True)` reads a processed cache without its point data (per-profile values only; empty `x` / `z`) — what the 2D plots need, and light enough to hold several runs. The run tags (`experiment`, `material`) are never written. | Active |
 | `plcData.py` | Load the machine PLC log (YT-Scope CSV) and join it to the profiles by timestamp. Owns the staging `PlcLog` dataclass, `load_plc_csv(path, offset_s)` (channels looked up **by column name**, so the log's column order and any additional columns don't matter; FILETIME→Unix, corrected by the clock offset passed in), `join_plc_to_profiles` (keeps only the profiles the log covers: scanned inside it and laid down after it began), and `estimate_plc_offset_error` (finds how far an applied clock offset is off by aligning belt stop/start in the two streams — the profiles freeze while the belt stands still, the logged `rollerbandSpeed` is 0 — which has no transport delay; logged per run for information and available to estimate a day's offset, but the pipeline joins with the day's offset from the registry). The join reads **every channel at the deposition** of the scanned cross-section, `NOZZLE_TO_SENSOR_DISTANCE_M` (0.5 m) of belt travel before the scan (`deposition_sample_indices`), under its plain name, and stores that moment as `depositionTime`; only the belt speed at the scan is kept apart, as `rollerbandSpeedAtScan` (the spacing between profiles, geometry only). `estimate_nozzle_distance` checks the 0.5 m against the data (how late the bead reacts to a speed step). `PLC_COLUMNS` = the 10 raw CSV channels (drives parsing); `ALL_PLC_COLUMNS` = those + `DERIVED_PLC_COLUMNS` (`drawRatio` = belt speed / extrusion speed, `pipePressureDifference` — `profileData` properties computed from the raw channels, no cache slot) = the channel set the plots offer, in the order of `PLC_GROUPS` (speed / flow / press / head / belt; the heat map gives each group its own labelled rows). `extrusionSpeed` (total pump flow / nozzle area, m/s) is a property too and feeds the draw ratio, but is not offered: the mortar pump is only ever off or at 1.03 L/min, so it is 0 or 0.0546 m/s (up to 0.0578 m/s where the second pump runs, May Exp2 / Exp3). `drawRatio` is empty while the mortar pump is off (no print). Imports only `profilePointsClass`. | Active |
 | `profile3Dplotting.py` | `plottingClass` — PyVista 3D rendering; builds the print path (per-profile along-track advance from `rollerbandSpeed` × dt, via `profile_advance_distances`, imported from `profileProcessingAlgorithms`) & tilt angles and places each profile along it — a serpentine **snake** (default; straights of `PATH_STRAIGHT_LENGTH` joined by U-turns of `PATH_TURN_RADIUS`) or one straight **linear** strip (`path="linear"`). Points are batched into one actor per `plot()` call (filterable by `category=` floor/filament and `section=` segment phase, `SEGMENT_SECTIONS`). Owns `FEATURE_DISPLAY` (feature → unit factor + label), the heat-map's display map. The feature heat map (`plot_feature_heatmap`) takes one run or several: every run is prebuilt (`_HeatmapRun`), one is shown at a time and a run radio switches between them; each point stores only its profile's row number and the colours are filled from per-profile tables. | Active |
@@ -229,24 +229,28 @@ onto its profiles) and `sliceVolume` (each profile's own `area × gap` slab). `m
 the advance over each run and broadcasts the total: `segmentLength` (filament-segment length) and
 `defectLength` (length of a pure-floor / no-filament gap).
 `measure_segment_shape` (`segmentShape.py`) characterises how each segment's cross-section evolves along
-the print path — a **startup** ramp → overshoot bulge, a **body** plateau (slight taper), and usually an
+the print path — a **start** ramp, a **body** plateau (slight taper), and usually an
 **abrupt terminal rupture** — broadcasting per-segment values: the **body thinning family** (the same taper
 measured on area / width (widthOuter) / height (heightP95): `segmentBody{Area,Width,Height}Thinning` (%/mm) +
-`segmentBody{Area,Width,Height}Steadiness` (-1..1)), `segmentCriticalArea` + `segmentRuptureLength` (rupture,
-at the derivative-cliff **rupture start**; a segment that ended thick has no rupture and is sorted out,
-status 6), and `segmentHeadOvershoot` (startup). Only **discrete**
+`segmentBody{Area,Width,Height}Steadiness` (-1..1)) and `segmentCriticalArea` + `segmentCriticalWidth` +
+`segmentRuptureLength` (rupture, at the derivative-cliff **rupture start**). The signals are median-smoothed over
+3 mm of belt (`SEGMENT_SHAPE_SMOOTH_MM`, at least 3 profiles — a window in mm, so every belt speed and scan rate
+is smoothed alike; until 2026-12 it was 7 profiles, 2.5–9 mm). Only **discrete**
 segments are analysed — at least `SEGMENT_SHAPE_MIN_LENGTH_MM` (50 mm) long (shorter ones give a noisy taper) and
-not in a continuous zone (above). The **body** is the plateau where the smoothed area stays
-within a ±band of `bodyLevel` — from where the ramp settles in to where it leaves the band, held a few mm
-(`SEGMENT_BODY_RUPTURE_MARGIN_MM`) back from the cliff / segment end so the pre-rupture roll-off stays out of
-the fit — and the taper is fit there, so
-the per-profile `segmentSection` flag (1 body / 2 rupture /
-3 overshoot-peak band; the start ramp + the body↔rupture shoulder are NaN) faithfully shows exactly what the
-features use. Weird segments are **sorted out**
+not in a continuous zone (above). The **body** is the plateau that starts where the cross-section has settled —
+the later of where the smoothed area stays within ±15 % of `bodyLevel` and where the outer width stays within
+±10 % of its own level, each for 3 mm (a prominent head bulge skipped first: May segments start ~50 % taller) —
+and ends at the last area-in-band point held a few mm (`SEGMENT_BODY_RUPTURE_MARGIN_MM`) back from the cliff /
+segment end, so the pre-rupture roll-off stays out of the fit; the taper is fit there, so
+the per-profile `segmentSection` flag (1 body / 2 rupture; the start ramp + the body↔rupture shoulder are NaN)
+faithfully shows exactly what the features use. Weird segments are **sorted out**
 of the shape analysis (their thinning features stay NaN, so
 they drop from the plots) with a visible reason in `segmentShapeStatus` (0 kept; 1 too short; 2 continuous
 filament; 3 degenerate; 4 tiny body — a too-short plateau that otherwise gives a wild taper; 5 high width
-change — a turbulent/spreading bead whose area taper misleads; 6 didn't rupture). The stored
+change — a turbulent/spreading bead whose area taper misleads; 6 thick end / paper slip — the segment ended at
+≥ 40 % of its body level, over its last 3 mm, instead of thinning into a rupture; rare, probably the paper
+slipping on the belt). `segmentHeadOvershoot` (the start ramp's peak over the body level) was removed in 2026-12:
+it came out negative on 98 % of the September segments, which start thin. The stored
 length/volume/defect values stay on every run, but the 2D plots read **every** per-segment value — length and
 volume included — from the kept segments only (status 0), and per-gap values from the gaps between two pieces
 of filament: `profileProcessingAlgorithms.analysis_runs`, the one selection both `featurePlcTrends` and
@@ -256,11 +260,11 @@ The plot workbench (`dataAnalysis.py`) draws floor vs filament in two colours (`
 profiles highlighted (`flat_colour=`), the floor baselines and a `z = 0` reference
 (`"baseline"` / `"zeroBaseline"`), and both width methods' points (`"widthFlankPoints"` /
 `"widthOuterPoints"`). The first 3D cell ("preprocessing") merges the raw/processed overlay, the floor/filament category, the
-segment phases (head / body / rupture = the stored `segmentSection` codes, `section=`), and the
+segment phases (body / rupture = the stored `segmentSection` codes, `section=`), and the
 width-marker views into one scene with a **left-edge show/hide checkbox per layer** (`add_layer_toggles`;
 `plot()` and its `add_3d_points_to_plot` / `add_lines_to_plot` helpers return the added actor so it can be
 toggled). A layer may **cover** another layer's actors (an optional 5th tuple element): while shown it hides
-them, so a phase layer replaces its own green stretch of the filament (built in four parts by phase) instead of
+them, so a phase layer replaces its own green stretch of the filament (built in three parts by phase) instead of
 being drawn over an identical copy, which would z-fight (flicker). `PATH_LAYOUT` at the top of the cell picks
 the snake or linear path. Every cell starts with `from dataAnalysisSetup import …` + `raw, processed = load()`, so any cell can be
 run first in a fresh kernel — `dataAnalysisSetup.load()` reads the cache + reconstructs raw once and caches it. It can
@@ -329,12 +333,12 @@ so you can isolate e.g. just the tiny-body segments, and the scale-mode group is
 (phase) keeps the plain gradient rendering (viridis + colour bar), coloured over **all** points so its bands
 show full-width. **Discrete features get labelled ticks** on that
 colour bar instead of numeric ones (linear mode only; `_discrete_ticks`, per run): the 0/1 flags read
-"no" / "yes", `segmentSection` "head" / "body" / "rupture" (`_TICK_LABELS`); `rollerbandSpeed` /
+"no" / "yes", `segmentSection` "body" / "rupture" (`_TICK_LABELS`); `rollerbandSpeed` /
 `drawRatio` are labelled at the shown run's plateau levels (`channel_levels`; the ramps between them stay
 unlabelled); the on/off or constant channels (pumps, mixing speed, `rollerbandHeight`) at the values that occur,
 when at most `_MAX_VALUE_TICKS`. Every other feature, and every feature in log / clip / rank mode, keeps the
 numeric ticks. The Segment category's **debug** row holds
-`segFlags` / `sortout` (`segmentShapeStatus`; code 6 = "no rupture") / `phase` (`segmentSection`).
+`segFlags` / `sortout` (`segmentShapeStatus`; code 6 = "thickEndPaperSlip") / `phase` (`segmentSection`).
 
 For comparing features against each other (rather than one at a time in space),
 `featureComparison.compare_features` (matplotlib) plots several as time series on one axis. When **two or
@@ -484,7 +488,9 @@ changed during an experiment and is read at deposition like the rest.
 `python profileProcessing.py --check-alignment <keys>`: per run the day's clock offset against the run's own
 belt-stop estimate (`estimate_plc_offset_error`) and the 0.5 m against the distance its clean speed steps
 imply (`estimate_nozzle_distance`: at a step the bead keeps its old cross-section until bead laid at the new
-speed arrives; (arrival − step) × new speed = the distance). It writes nothing and ends each run's line in
+speed arrives; (arrival − step) × new speed = the distance — the arrival read off the area filtered with a
+rolling upper quartile over `ALIGN_SMOOTH_S` = 0.18 s of scanning, 31 profiles in September, 41 in May). It
+writes nothing and ends each run's line in
 OK or CHECK (offset within `OFFSET_CHECK_TOLERANCE_S`, distance within `ALIGNMENT_DISTANCE_TOLERANCE_M` =
 0.15 m). A step can be timed only where the bead is continuous on both sides (in a breaking zone the segments
 keep their size whatever the speed): in September the first step of the sweep, 0.07 → 0.10 m/s, gives
@@ -665,13 +671,13 @@ reads instead of ~N tiny per-group reads (measured **~142 s → ~5 s** on the 90
   volume; unset for flat profiles), `segmentLength` (filament-run length; unset on flat) / `defectLength`
   (pure-floor-run length; unset on non-flat), the per-segment **shape** features
   (the body thinning family `segmentBody{Area,Width,Height}{Thinning,Steadiness}`, plus `segmentCriticalArea`,
-  `segmentCriticalWidth`, `segmentRuptureLength`, `segmentHeadOvershoot`; broadcast per
+  `segmentCriticalWidth`, `segmentRuptureLength`; broadcast per
   segment, NaN off a rupture /
   on a too-short segment or a continuous filament — `segmentCriticalArea` is the cross-section at the rupture start) plus
   `segmentSection` (per-profile phase flag
-  1/2/3 = body/rupture/overshoot-peak, NaN elsewhere; a heat-map debug view), `segmentShapeStatus` (per-segment
+  1/2 = body/rupture, NaN elsewhere; a heat-map debug view), `segmentShapeStatus` (per-segment
   shape-analysis sort-out reason 0-6: 0 kept / 1 too short / 2 continuous / 3 degenerate / 4 tiny body /
-  5 high width change / 6 didn't rupture; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
+  5 high width change / 6 thick end, paper slip; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
   (cleaned "part of a real filament segment", from `clean_flat_runs`), `isContinuousZone` (in a stretch
   printed as continuous filament, occasional ruptures included, from `classify_continuous_zones`), `flatness` (line-fit RMS residual; unset for
   the default floor-based flat method), `arrivalTime` (absolute Unix capture time), `sensorTime` (sensor clock

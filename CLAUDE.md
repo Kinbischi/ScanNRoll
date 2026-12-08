@@ -51,10 +51,12 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   value per ~1 m belt piece of a run's stretch on one speed level. Computed in the stepwise plot only
   (`featurePlcTrends`), not stored.
 - **Segment shape** = how a segment's cross-section evolves along its length (`measure_segment_shape`):
-  a startup bulge, a slight **body taper**, and usually an **abrupt end rupture**. Summarised per segment
-  by `segmentBody{Area,Width,Height}Thinning` (+ `…Steadiness`), `segmentCriticalArea` +
-  `segmentRuptureLength` (rupture) and `segmentHeadOvershoot` (startup) — broadcast onto every profile of the
-  segment like the volume/length aggregates; `segmentShapeStatus` says why a segment was left out (0 = kept).
+  a start ramp, a slight **body taper** (the body starts where both the area and the width have settled), and
+  usually an **abrupt end rupture**. Summarised per segment by `segmentBody{Area,Width,Height}Thinning`
+  (+ `…Steadiness`) and `segmentCriticalArea` / `segmentCriticalWidth` / `segmentRuptureLength` (rupture) —
+  broadcast onto every profile of the segment like the volume/length aggregates; `segmentShapeStatus` says why
+  a segment was left out (0 = kept). Along-belt windows are in mm, never in profiles (the scan rate and the belt
+  speed differ between runs).
 - **Registration** (currently dormant) = aligning overlapping left/centre/right
   profiles in `x` and joining them into one combined profile.
 
@@ -76,7 +78,7 @@ Python/
 ├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (one run) + load_runs() (several runs as one list) (any cell runnable first)
 ├── profilePointsClass.py                 # ACTIVE  profileData dataclass ONLY (pure data model)
 ├── profileProcessingAlgorithms.py        # ACTIVE  processing algorithms (rotate/level/smooth/width/flatness/runs)
-├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / startup / rupture)
+├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / rupture)
 ├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O)
 ├── plcData.py                            # ACTIVE  PLC machine-log CSV load + join at the deposition moment (+ the two alignment checks)
 ├── profile3Dplotting.py                  # ACTIVE  PyVista 3D plotting + print-path geometry
