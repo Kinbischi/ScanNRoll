@@ -58,6 +58,10 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Heat map: "sortout" (`segmentShapeStatus`) and "phase" (`segmentSection`) colour only the filament points**,
+  like the other segment features (`profile3Dplotting._ALL_POINT_FEATURES`). Coloured over all points, a segment's
+  floor took its colour and blended into the floor-only profiles before it, so a segment's start could not be
+  seen. Display only.
 - **Segment phasing reworked** (`segmentShape.py`; all ten runs reprocessed).
   - *The body starts where the cross-section has settled*: the later of where the area settles into ±15 % of its
     level (as before) and where the outer width settles into ±10 % of its own level (`SEGMENT_BODY_WIDTH_BAND`),

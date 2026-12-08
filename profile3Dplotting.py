@@ -140,10 +140,10 @@ _VALUE_ARRAY = "value"         # per-point array: the scalar coloured right now 
 # Heat-map point set per feature: the unified heat-map prebuilds one cloud per distinct point set and
 # swaps the visible one when the active feature changes. These features live on floor/gap profiles (no
 # filament points) so they are coloured over ALL points; every other feature colours the filament points.
-# `segmentSection` (the body/rupture phase code) is coloured over ALL points too, so each segment's
-# phase bands show full-width in the print context (off-segment = NaN).
-_ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousZone", "defectLength",
-                                 "segmentSection", "segmentShapeStatus"})
+# `segmentSection` (phase) and `segmentShapeStatus` (sortout) colour the filament points like the other segment
+# features: coloured over all points, a segment's floor took its colour too and blended into the floor-only
+# profiles around it, so a segment's start could not be told from the gap before it (2026-12).
+_ALL_POINT_FEATURES = frozenset({"isSegment", "isNotFlat", "isContinuousZone", "defectLength"})
 
 
 def _feature_pointset(feature: str) -> "str | None":

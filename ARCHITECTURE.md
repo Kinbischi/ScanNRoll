@@ -330,8 +330,10 @@ discrete colormap instead of the gradient bar, and in its place an **upper-right
 appears (`_add_category_selector`) — one colour-matched toggle per category; unchecking one **greys those
 points out** (their codes are replaced by NaN when the colours are filled in),
 so you can isolate e.g. just the tiny-body segments, and the scale-mode group is ignored. `segmentSection`
-(phase) keeps the plain gradient rendering (viridis + colour bar), coloured over **all** points so its bands
-show full-width. **Discrete features get labelled ticks** on that
+(phase) keeps the plain gradient rendering (viridis + colour bar). Both colour only the **filament** points, like
+the other segment features (until 2026-12 they coloured all points: a segment's floor then took its colour and
+blended into the floor-only profiles before it, so a segment's start could not be seen). **Discrete features get
+labelled ticks** on that
 colour bar instead of numeric ones (linear mode only; `_discrete_ticks`, per run): the 0/1 flags read
 "no" / "yes", `segmentSection` "body" / "rupture" (`_TICK_LABELS`); `rollerbandSpeed` /
 `drawRatio` are labelled at the shown run's plateau levels (`channel_levels`; the ramps between them stay
