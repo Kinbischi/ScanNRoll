@@ -58,6 +58,22 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Sort-out code 5 is now "erratic width", checked over the whole segment** (`segmentShape._erratic_width`,
+  `ERRATIC_WIDTH_PEAK` = 1.5, `ERRATIC_WIDTH_HOLE` = 0.5, `ERRATIC_WIDTH_NORMAL` = 0.8; all ten runs reprocessed).
+  It replaces "high width change" (width range over the body > 40 %, `WIDTH_CHANGE_MAX_FRAC` removed), which was
+  meant for segments the laser measured badly but caught beads still spreading at their start. A whole-segment
+  variance cannot separate: every segment's width runs from thin (start) through the plateau to thin (cliff), a
+  typical one spans 77 % of its median. The new check looks for what a normal segment never does — the
+  3 mm-smoothed width rising above 1.5× its median anywhere (98 % of the 1,028 analysed segments stay below
+  1.35×), or dipping below 0.5× between two stretches of normal width (a hole; the start ramp and the cliff are
+  normal on one side only). Robust: any limit from 1.4–1.6× / 0.4–0.5× flags the same 18–20 segments. Effect:
+  8 kept segments are sorted out (5 MayExp1, 2 Exp3Good2, 1 MayExp3 — all with a 1.6–2.5× wide first 5–15 mm
+  that ends in an abrupt step: the laser spanning a second object next to the new strand); 2 already sorted out
+  ones get code 5 instead of 4 / 6; MayExp2's wavy 290 mm segment (real variation in the water-addition run) is
+  no longer caught and now shows its next reason, "thick end". Heat-map label "erratic width". Verified after the
+  reprocess: every stored value of the ten runs equals the snapshot before it except the shape fields, which
+  equal the dry run exactly; regression baseline re-saved (May Exp1: 104 → 99 kept segments, 1 at 0.10 m/s and 4
+  at 0.14 m/s).
 - **Heat map: "sortout" (`segmentShapeStatus`) and "phase" (`segmentSection`) colour only the filament points**,
   like the other segment features (`profile3Dplotting._ALL_POINT_FEATURES`). Coloured over all points, a segment's
   floor took its colour and blended into the floor-only profiles before it, so a segment's start could not be

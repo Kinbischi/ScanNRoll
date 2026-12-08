@@ -246,8 +246,12 @@ the per-profile `segmentSection` flag (1 body / 2 rupture; the start ramp + the 
 faithfully shows exactly what the features use. Weird segments are **sorted out**
 of the shape analysis (their thinning features stay NaN, so
 they drop from the plots) with a visible reason in `segmentShapeStatus` (0 kept; 1 too short; 2 continuous
-filament; 3 degenerate; 4 tiny body — a too-short plateau that otherwise gives a wild taper; 5 high width
-change — a turbulent/spreading bead whose area taper misleads; 6 thick end / paper slip — the segment ended at
+filament; 3 degenerate; 4 tiny body — a too-short plateau that otherwise gives a wild taper; 5 erratic width —
+checked over the **whole** segment before any phasing (`_erratic_width`): its 3 mm-smoothed outer width rises
+above 1.5× its median anywhere, or dips below 0.5× between two stretches of normal width (≥ 0.8×), which a normal
+segment — rising from its start, holding a plateau, falling into the cliff — never does; mostly the laser seeing
+a second object next to the bead (a wide, abruptly ending start) or losing the bead (a hole); 6 thick end / paper
+slip — the segment ended at
 ≥ 40 % of its body level, over its last 3 mm, instead of thinning into a rupture; rare, probably the paper
 slipping on the belt). `segmentHeadOvershoot` (the start ramp's peak over the body level) was removed in 2026-12:
 it came out negative on 98 % of the September segments, which start thin. The stored
@@ -679,7 +683,7 @@ reads instead of ~N tiny per-group reads (measured **~142 s → ~5 s** on the 90
   `segmentSection` (per-profile phase flag
   1/2 = body/rupture, NaN elsewhere; a heat-map debug view), `segmentShapeStatus` (per-segment
   shape-analysis sort-out reason 0-6: 0 kept / 1 too short / 2 continuous / 3 degenerate / 4 tiny body /
-  5 high width change / 6 thick end, paper slip; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
+  5 erratic width / 6 thick end, paper slip; a heat-map debug view), `isFlat` (raw "no filament points"), `isSegment`
   (cleaned "part of a real filament segment", from `clean_flat_runs`), `isContinuousZone` (in a stretch
   printed as continuous filament, occasional ruptures included, from `classify_continuous_zones`), `flatness` (line-fit RMS residual; unset for
   the default floor-based flat method), `arrivalTime` (absolute Unix capture time), `sensorTime` (sensor clock

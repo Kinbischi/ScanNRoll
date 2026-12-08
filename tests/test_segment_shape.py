@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from segmentShape import (
-    _SECTION_BODY, _SECTION_RUPTURE, _STATUS_KEPT, _segment_shape_values, _smoothing_window,
+    _SECTION_BODY, _SECTION_RUPTURE, _STATUS_ERRATIC_WIDTH, _STATUS_KEPT, _erratic_width, _segment_shape_values,
+    _smoothing_window,
 )
 
 STEP_MM = 0.5
@@ -54,6 +55,27 @@ def test_a_tall_start_stays_out_of_the_body_even_with_a_settled_width() -> None:
     assert status == _STATUS_KEPT
     head_in_band = 8.0 * np.log(0.5 / 0.15)  # where the area comes within 15 % of its plateau (~9.6 mm)
     assert _body_start(s, sections) >= head_in_band - STEP_MM
+
+
+def test_erratic_width_catches_excursions_and_holes_but_not_a_normal_segment() -> None:
+    s = np.arange(0.0, 100.0 + STEP_MM / 2, STEP_MM)
+    # a normal width: ramp 0.3 -> 1 over 10 mm, plateau, then down into the cliff over the last 15 mm
+    normal = np.minimum(0.3 + 0.7 * s / 10.0, 1.0) * np.where(s > 85.0, 1.0 - 0.8 * (s - 85.0) / 15.0, 1.0)
+    assert not _erratic_width(normal)            # thin at both ends, but no hole between normal stretches
+    wide_start = normal.copy()
+    wide_start[(s > 2.0) & (s < 10.0)] = 1.8      # the laser spans a second object next to the new strand
+    assert _erratic_width(wide_start)
+    hole = normal.copy()
+    hole[(s > 40.0) & (s < 45.0)] = 0.2           # the bead lost in the middle
+    assert _erratic_width(hole)
+    assert not _erratic_width(np.full(s.size, np.nan))  # no width at all: nothing to judge
+
+
+def test_an_erratic_width_sorts_the_whole_segment_out() -> None:
+    s, A, W, H = _segment(120.0, area=lambda x: min(1.0, 0.3 + 0.7 * x / 5.0),
+                          width=lambda x: 2.0 if 60.0 < x < 66.0 else 1.0)  # a jump in the middle of the body
+    status, values, sections = _segment_shape_values(s, A, W, H)
+    assert status == _STATUS_ERRATIC_WIDTH and values is None and sections is None
 
 
 def test_only_body_and_rupture_carry_a_phase_code() -> None:

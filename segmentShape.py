@@ -56,8 +56,10 @@ WEIRD-SEGMENT SORT-OUT (`segmentShapeStatus`, a per-segment 0-6 DEBUG code; the 
 only for status 0 = KEPT, so weird segments drop out of the thinning plots but you can SEE why each is out):
   0 kept | 1 too short (< 50 mm) | 2 continuous filament (mostly in a continuous zone, `isContinuousZone`) |
   3 degenerate (no body) | 4 tiny body (plateau < `MIN_BODY_LENGTH_MM` -> a steep, unreliable taper) |
-  5 high width change (outer width swings > `WIDTH_CHANGE_MAX_FRAC` of the body width across the body:
-    turbulent/spreading, so the area taper misleads) |
+  5 erratic width (checked over the WHOLE segment, before any phasing: its local width rises above
+    `ERRATIC_WIDTH_PEAK` (1.5) x its median width anywhere, or dips below `ERRATIC_WIDTH_HOLE` (0.5) x between two
+    stretches of normal width — what a normal segment never does; mostly the laser seeing a second object next
+    to the bead, or losing the bead, so the width is not the bead's) |
   6 thick end, paper slip (it ended at >= `RUPTURE_GATE_FRAC` of its body level instead of thinning into a
     rupture: 7 of 1,016 analysed segments in 2026-12, often followed by an unusually long gap — probably the
     paper slipping on the belt, a set-up issue).
@@ -123,17 +125,24 @@ SEGMENT_BODY_RUPTURE_MARGIN_MM = 3.0  # the body plateau must end at least this 
 # (`profileProcessingAlgorithms.in_continuous_zone`) is a piece of continuous filament, not a discrete segment.
 SEGMENT_SHAPE_MIN_LENGTH_MM = 50.0  # segments shorter than this are not shape-analysed (features stay None)
 # Weird-segment sort-out (shape analysis only; see segmentShapeStatus). A segment whose plateau is shorter than
-# MIN_BODY_LENGTH_MM gives a degenerate (steep, unreliable) taper; one whose outer width swings by more than
-# WIDTH_CHANGE_MAX_FRAC of the body width across the body is turbulent/spreading (its area taper misleads).
+# MIN_BODY_LENGTH_MM gives a degenerate (steep, unreliable) taper. A segment with an ERRATIC WIDTH is checked over
+# its whole length (`_erratic_width`, on the 3 mm-smoothed outer width relative to its median): a normal segment's
+# width rises from its start, holds a plateau and falls into the cliff, and stays below 1.35 x its median in 98 %
+# of the 1,028 analysed segments (2026-12); anything from 1.4-1.6 x / 0.4-0.5 x flags the same 18-20 segments.
+# (Replaced in 2026-12 the body-based "high width change" rule — width range over the body > 40 % — which caught
+# beads still spreading at their start rather than measurement trouble.)
 MIN_BODY_LENGTH_MM = 15.0        # sort out if the body plateau is shorter than this (catches degenerate tapers)
-WIDTH_CHANGE_MAX_FRAC = 0.40     # sort out if (max-min widthOuter over the body) / body width exceeds this
+ERRATIC_WIDTH_PEAK = 1.5         # erratic if the local width rises above this x the segment's median width anywhere
+ERRATIC_WIDTH_HOLE = 0.5         # ... or dips below this x it between two stretches of normal width (a hole)
+ERRATIC_WIDTH_NORMAL = 0.8       # "normal width" for the hole test: reached on both sides of the dip (so the start
+                                 # ramp and the rupture cliff, normal on one side only, are no hole)
 
 # segmentSection phase codes (NaN elsewhere = start ramp + shoulder, unused by any feature):
 _SECTION_BODY, _SECTION_RUPTURE = 1.0, 2.0
 
 # segmentShapeStatus codes: 0 = kept (shape-analysed); 1-6 = sorted out of the shape analysis, with the reason.
 _STATUS_KEPT, _STATUS_TOO_SHORT, _STATUS_CONTINUOUS = SEGMENT_KEPT_STATUS, 1.0, 2.0
-_STATUS_DEGENERATE, _STATUS_TINY_BODY, _STATUS_HIGH_WIDTH, _STATUS_THICK_END = 3.0, 4.0, 5.0, 6.0
+_STATUS_DEGENERATE, _STATUS_TINY_BODY, _STATUS_ERRATIC_WIDTH, _STATUS_THICK_END = 3.0, 4.0, 5.0, 6.0
 
 _SEGMENT_SHAPE_FIELDS = ("segmentBodyAreaThinning", "segmentBodyAreaSteadiness",
                          "segmentBodyWidthThinning", "segmentBodyWidthSteadiness",
@@ -234,13 +243,33 @@ def _thinning_pair(sig: np.ndarray, s: np.ndarray, idx: np.ndarray, level: float
     r = spearmanr(s[j], sig[j])[0]
     return thin, (float(r) if np.isfinite(r) else np.nan)
 
+def _erratic_width(W: np.ndarray) -> bool:
+    """Whether a segment's smoothed outer width `W` (along its whole length) is erratic: it rises above
+    ERRATIC_WIDTH_PEAK x its median anywhere, or dips below ERRATIC_WIDTH_HOLE x its median between two stretches
+    that reach ERRATIC_WIDTH_NORMAL x it (a hole — the start ramp and the rupture cliff reach normal width on one
+    side only). False when the segment has no width value."""
+    finite = np.isfinite(W)
+    if not finite.any():
+        return False
+    median = float(np.median(W[finite]))
+    if median <= 0:
+        return False
+    rel = np.where(finite, W / median, np.nan)
+    if float(np.nanmax(rel)) > ERRATIC_WIDTH_PEAK:
+        return True
+    reached = np.where(finite, rel, -np.inf)
+    normal_before = np.maximum.accumulate(reached) >= ERRATIC_WIDTH_NORMAL           # normal width at or before i
+    normal_after = np.maximum.accumulate(reached[::-1])[::-1] >= ERRATIC_WIDTH_NORMAL  # ... at or after i
+    return bool(np.any(finite & normal_before & normal_after & (reached < ERRATIC_WIDTH_HOLE)))
+
+
 def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.ndarray
                           ) -> "tuple[float, dict | None, np.ndarray | None]":
     """Compute the per-segment shape features (and sort-out status) from the smoothed area signal A(s),
     outer-width signal W(s) and height signal H(s) (arc-length s in mm). Returns:
 
     - `status`: a `segmentShapeStatus` code (`_STATUS_*`) — 0 kept, else the reason it was sorted out of
-      the shape analysis (3 degenerate, 4 tiny body, 5 high width change, 6 thick end / paper slip).
+      the shape analysis (3 degenerate, 4 tiny body, 5 erratic width, 6 thick end / paper slip).
     - `values`: the thinning/shape features (physical units) — the area/width/height thinning + steadiness
       pairs and the rupture features — only for a KEPT segment, else None.
     - `sections`: the per-profile `segmentSection` phase code array — only for a KEPT segment, else None.
@@ -256,6 +285,8 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     finite = np.isfinite(A)
     if L <= 0 or finite.sum() < 5:
         return _STATUS_DEGENERATE, None, None
+    if _erratic_width(W):                          # whole-segment check, before any phasing
+        return _STATUS_ERRATIC_WIDTH, None, None
     blo, bhi = SEGMENT_BODYLEVEL_WINDOW
     bmask = (s >= blo * L) & (s <= bhi * L) & finite
     body = float(np.median(A[bmask])) if bmask.any() else np.nan
@@ -292,14 +323,9 @@ def _segment_shape_values(s: np.ndarray, A: np.ndarray, W: np.ndarray, H: np.nda
     if idx.size < 5:
         return _STATUS_DEGENERATE, None, None
 
-    # --- weird-segment sort-out (priority: tiny body -> high width change -> thick end) ---
+    # --- weird-segment sort-out (priority: tiny body -> thick end; the erratic width was checked first) ---
     if float(s[body_end] - s[body_start]) < MIN_BODY_LENGTH_MM:
         return _STATUS_TINY_BODY, None, None       # plateau too short -> unreliable taper
-    w_body = W[idx][np.isfinite(W[idx])]
-    if w_body.size >= 2:
-        w_med = float(np.median(w_body))
-        if w_med > 0 and (w_body.max() - w_body.min()) / w_med > WIDTH_CHANGE_MAX_FRAC:
-            return _STATUS_HIGH_WIDTH, None, None  # turbulent / spreading width over the body
     if not ruptures:
         return _STATUS_THICK_END, None, None       # ended thick (probably paper slip), not a drawn rupture
 
@@ -350,8 +376,8 @@ def measure_segment_shape(profiles: list[profileData]) -> None:
     - `segmentSection` (1/2, else NaN)   per-profile phase flag for the heat map: 1 body, 2 rupture; the start
                                          ramp + shoulder are NaN
     - `segmentShapeStatus` (0-6)         per-segment sort-out reason (heat-map debug): 0 kept, 1 too short,
-                                         2 continuous filament, 3 degenerate, 4 tiny body, 5 high width
-                                         change, 6 thick end (paper slip)
+                                         2 continuous filament, 3 degenerate, 4 tiny body, 5 erratic
+                                         width, 6 thick end (paper slip)
 
     Needs `isSegment` (clean_flat_runs) + `isContinuousZone` (classify_continuous_zones) + areaShoelace +
     widthOuter (measure_filament_area / width) + the PLC-joined spacing (profile_advance_distances). Run after

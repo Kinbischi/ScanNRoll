@@ -93,7 +93,7 @@ FEATURE_DISPLAY = {
 # Codes are assumed contiguous (lo..hi); the palette below colours code `lo+i` with entry i.
 CATEGORICAL_FEATURES: dict[str, dict[int, str]] = {
     "segmentShapeStatus":   {0: "kept", 1: "too short", 2: "continuous", 3: "degenerate",
-                             4: "tiny body", 5: "high width", 6: "thickEndPaperSlip"},
+                             4: "tiny body", 5: "erratic width", 6: "thickEndPaperSlip"},
     # Only `segmentShapeStatus` (the sort-out reason) uses the multicolour checkbox grey-out panel — its
     # values are unordered category codes. Everything else (incl. the 0/1 flags, the phase code, and the
     # bodyThinning members) keeps the plain gradient rendering (viridis + colour bar) and is NOT listed here.

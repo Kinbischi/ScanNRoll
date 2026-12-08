@@ -123,8 +123,10 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
         flat profiles with points above 1.5 mm: May 7.5 %; September 11–18 %, Exp2Good2 30 %, Exp3Good1 52 %.
       - *`widthFlank` is missing more often:* on 5.6–9.2 % of filament profiles against 1.8 % in May.
       - *"High width change" sort-out hit the VMA 1 % runs:* 3 / 10 / 20 segments in Exp3Good1 / Good2 /
-        Good3Inverse. Resolved 2026-12-07: their "width change" was the bead still spreading at the start; since
-        the body starts where the width has settled, no September segment is sorted out for it (May Exp1: 2).
+        Good3Inverse. Resolved 2026-12-07/08: their "width change" was the bead still spreading at the start; the
+        body now starts where the width has settled, and the rule itself was replaced by a whole-segment "erratic
+        width" check (excursions above 1.5× / holes below 0.5× the median width), which sorts out 2 September
+        segments (Exp3Good2) for a wide, abruptly ending start.
       - *Exp2Good1 has a disturbed stretch (≈15–45 s, the 0.10 m/s plateau):* the paper lifts by up to 5 mm
         at the scan edges, the filament wanders ~5 mm sideways and two blobs pass (up to 950 mm² against a
         normal ~190 mm²). Its last 193 s are a standing belt, and the 0.22 m/s plateau is almost empty.
