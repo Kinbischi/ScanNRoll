@@ -1,17 +1,35 @@
 # Runtime dependencies for the LIDAR profile analysis project.
-# Derived from the actual imports in the source files.
 #
-# Versions are intentionally left unpinned for now (single-developer research
-# project). When the environment stabilises, freeze exact versions with:
-#     pip freeze > requirements.lock.txt
-# and pin the critical ones here (numpy / scipy / pyvista move fastest).
+# Python 3.11 (64-bit). Install into a fresh virtual environment:
+#     py -3.11 -m venv .venv
+#     .venv\Scripts\activate
+#     pip install -r requirements.txt
+#
+# Versions are PINNED to the environment the code is developed and tested in (all tests pass,
+# `regressionCheck.py compare` identical). Do not upgrade casually: NumPy 2 in particular is untested and
+# breaks printPathFromObj.py (ndarray.ptp was removed). Upgrade one package at a time, then run
+# `pytest` and `python regressionCheck.py compare`.
 
-numpy           # numerical arrays, the core data type used everywhere
-scipy           # signal.find_peaks, spatial.KDTree, optimize.minimize
-matplotlib      # 2D plotting (legacy / debugging views)
-h5py            # reading & writing the HDF5 profile store
-pyvista         # interactive 3D visualisation of profiles
-scikit-learn    # NearestNeighbors (used by registration helpers)
+# ---- Core pipeline (processing + plots) ----
+numpy==1.26.3          # numerical arrays, the core data type used everywhere
+scipy==1.11.4          # signal.find_peaks, integrate.simpson, stats (Theil-Sen, Spearman), ndimage filters
+h5py==3.9.0            # reading & writing the HDF5 profile store and the processed caches
+matplotlib==3.8.0      # 2D plot workbench (feature-vs-time / feature-vs-PLC / proportionality)
+pyvista==0.47.1        # interactive 3D views (preprocessing overlay, heat map, raw viewer)
+vtk==9.6.1             # 3D rendering engine behind pyvista (pinned with it)
 
-# ---- Standard library (no install needed, listed for clarity) ----
-# socket, struct, time, os, re, copy, pathlib, dataclasses, typing
+# ---- Interactive workbench (dataAnalysis.py `# %%` cells in VS Code) ----
+ipykernel==6.28.0      # runs the `# %%` cells in the VS Code interactive window (brings IPython)
+PySide6==6.9.2         # Qt binding for the interactive matplotlib windows (`%matplotlib qt`: radios/checkboxes)
+
+# ---- Tests ----
+pytest==7.4.0          # `pytest` from the repo root (synthetic data only)
+
+# ---- Video side projects only (VideoEditing/) ----
+opencv-python==4.9.0.80  # frame I/O / compositing
+pillow==12.0.0           # text / image overlays
+# ffmpeg is NOT a Python package: install it separately so `ffmpeg` is on PATH (e.g. `winget install Gyan.FFmpeg`)
+# or set the FFMPEG environment variable to ffmpeg.exe. Only the video scripts use it.
+
+# ---- Not needed ----
+# scikit-learn: only used by the dormant, currently broken profileRegistration.py (see TODO.md).
