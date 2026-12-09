@@ -33,7 +33,7 @@ import numpy as np  # noqa: E402
 
 from dataAnalysisSetup import PLC_FEATURES  # noqa: E402
 from datasetConfig import PROCESSED_FILE  # noqa: E402
-from featurePlcTrends import BREAK_FEATURES, RUN_FEATURES, FeaturePlcPlot  # noqa: E402
+from featurePlcTrends import RUN_FEATURES, FeaturePlcPlot  # noqa: E402
 from featureProportion import FeatureProportionPlot  # noqa: E402
 from profileLoading import load_profiles  # noqa: E402
 from profilePointsClass import profileData  # noqa: E402
@@ -56,9 +56,9 @@ def _summary(values: "np.ndarray | list[float]") -> list[float]:
 def plot_numbers(profiles: list[profileData]) -> dict:
     """The numbers behind the two aggregating 2D plots (stepwise feature-vs-PLC, proportionality).
 
-    Returns a JSON-serialisable nested dict: `stepwise[channel][feature][level] = [count, median, mean]` (a break
-    feature also `stepwise[channel][feature + " pooled"][level] = [pooled value, breaks]`) and
-    `proportion[subject] = [count, median, mean]`.
+    Returns a JSON-serialisable nested dict: `stepwise[channel][feature][level] = [count, median, mean]`,
+    `stepwise[channel]["rupturingStartSpeed"] = [value, lower level, upper level]` on the channels that have one,
+    and `proportion[subject] = [count, median, mean]`.
     """
     out: dict = {"stepwise": {}, "proportion": {}}
 
@@ -71,13 +71,12 @@ def plot_numbers(profiles: list[profileData]) -> dict:
             if feature in RUN_FEATURES:  # one value per segment / defect run
                 per_level, _ = stepwise._run_level_values(feature, channel)
                 per_feature[feature] = {f"{lv:g}": _summary(per_level.get(float(lv), [])) for lv in levels}
-                if feature in BREAK_FEATURES:  # the pooled value per level (the ◆)
-                    pooled = stepwise._break_pooled(feature, channel)
-                    per_feature[feature + " pooled"] = {f"{lv:g}": [float(v), float(n)]
-                                                        for lv, (v, n) in pooled.items()}
             else:                        # one value per profile
                 yv = stepwise._phys[feature]
                 per_feature[feature] = {f"{lv:g}": _summary(yv[xr == lv]) for lv in levels}
+        start = stepwise._rupturing_start(channel)  # the speed from which on the filament ruptures regularly
+        if start is not None:
+            per_feature["rupturingStartSpeed"] = [float(v) for v in start]
         out["stepwise"][channel] = per_feature
 
     proportion = FeatureProportionPlot(profiles)

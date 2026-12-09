@@ -54,16 +54,28 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       labels use 13 px; the feature rows were left as they are.
 - [ ] **Show the continuous zone per speed** (`isContinuousZone`, 2026-12). Decided to wait: options are a
       shading of the stepwise plot behind the speed levels (darker = larger continuous share) and a per-speed
-      value "continuous share of the printed length" (e.g. drawn like the pooled ◆ of the break features).
+      value "continuous share of the printed length" (e.g. drawn like the break features, per belt piece).
+      Since 2026-12-08 the rupturing start speed marks where the zone changes (dashed line + shaded interval), the
+      stepwise plot has `filamentShare` (% of the belt covered by filament, per speed level), and
+      `FeaturePlcPlot._breaking_share` holds the zone share per level; showing that zone share is still open.
+- [ ] **Rupturing start speed: the interval is the speed step of the experiments** (2026-12-08). W/C 1.375 VMA 0 %
+      has no 0.11 m/s level, so it is only known to lie between 0.10 and 0.12; VMA 0.5 % rests on Exp2Good2
+      alone (1.6 m of belt at 0.11 m/s). A narrower interval needs finer steps (0.005 m/s) or a slow ramp between
+      0.09 and 0.13 m/s. May is evaluated on May Exp1 only (0.063 m/s; decided 2026-12-08): May Exp2 / Exp3 are
+      set aside in the registry and are not to be pooled with it.
 - [ ] **Keep or drop `breakFrequency`** (stepwise break feature, 2026-12): added next to `breakDensity` as
       "probably temporary" (`breakSpacing` was dropped 2026-12-04). To drop it: `BREAK_FEATURES`, `_cut_pieces`,
       `PLC_FEATURES`, `FEATURE_DISPLAY`, `SELECTOR_CATEGORIES`, `tests/test_break_features.py`, the docs.
-- [ ] **Break features: the last piece of each run counts too few breaks** (2026-12-04, decision open). Pieces
-      between speed changes are unbiased, but a run's last piece ends exactly at a filament end (`filament_span`),
-      so its final gap is missing: about 0.5–0.75 break too few, ≈ −0.5/m in a 1 m piece (6–9 % at 8/m; inside
-      the ±1.4/m noise of one piece). The first piece starts at a filament start: about −0.25 break. In the pooled
-      value (◆) it is at most one break per run at its last speed (≈ 1–2 % at 0.22 m/s). Suggested fix: leave
-      each run's last piece out of the break features (`_cut_pieces` in `featurePlcTrends`).
+- [ ] **Break features: open points from the 2026-12-08 review** (the last piece of each run is left out since
+      then; `filamentShare` added as the measure that keeps falling with speed). (1) The count depends on the
+      5 mm bridging of gaps: little in September, strongly in May Exp1 (0.16 m/s: 23 bridged beside 24 counted).
+      (2) A run's first piece starts at a filament start: about 0.1 break too few, left as it is. (3) A level
+      with one or two pieces is drawn too (since 2026-12-09), but its median cannot filter out an unusual piece;
+      only the count strip says so (light bar). Decided 2026-12-08 / 09: the value of a level is the median of
+      its ~1 m pieces; the pooled ◆ was removed.
+- [ ] **Stepwise plot: the box at the highest level can be cut off at the right edge** (seen 2026-12-08,
+      Exp3Good2, 0.22 m/s). The box width follows the gap between the levels that have a box (0.03 m/s there),
+      the x-limits the narrowest gap between all levels (0.01 m/s) — `_draw_box_or_violin` / `_apply_fixed_xaxis`.
 - [ ] **The heat-map window lags / sticks when dragged between monitors with different scaling** (here:
       laptop 125 %, external 4K 150 %; Intel + NVIDIA graphics). Measured off-screen, one resize of the window
       costs ≈ 50–80 ms (the corner-annotation feature title refits its font: ≈ 15–40 ms of that; the

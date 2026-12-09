@@ -54,6 +54,7 @@ SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning",
 PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
                 "segmentVolume", "segmentLength", "defectLength",
                 "breakDensity", "breakFrequency",  # per ~1 m belt piece; frequency likely temporary
+                "filamentShare",                   # % of the belt covered by filament, per ~1 m belt piece
                 "pipePressureDifference", "drawRatio",
                 *SEGMENT_SHAPE_FEATURES)
 

@@ -11,7 +11,7 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from compareGroups import COMPARE_BY, compare_groups, group_index, run_count  # noqa: E402
-from featurePlcTrends import FeaturePlcPlot  # noqa: E402
+from featurePlcTrends import FeaturePlcPlot, _min_for_box  # noqa: E402
 from profilePointsClass import profileData  # noqa: E402
 
 RATE_HZ = 100.0
@@ -32,10 +32,11 @@ def _run(key: "str | None", material: "str | None", start_s: float, segment: lis
 
 def _three_runs() -> list[profileData]:
     """Material X printed twice (runs A, C), material Y once (run B) — in the order A, B, C. 20 s each at
-    0.1 m/s; a different number of gaps (breaks) per run."""
+    0.1 m/s (2 m of belt = two pieces); a different number of gaps (breaks) per run, all in the first metre —
+    the piece that ends at a run's last filament is not counted."""
     a = _run("A", "X", 0.0, [True] * 800 + [False] * 200 + [True] * 1000)                              # 1 gap
-    b = _run("B", "Y", 3600.0, [True] * 500 + [False] * 100 + [True] * 500 + [False] * 100 + [True] * 800)  # 2 gaps
-    c = _run("C", "X", 7200.0, ([True] * 400 + [False] * 100) * 3 + [True] * 500)                      # 3 gaps
+    b = _run("B", "Y", 3600.0, [True] * 300 + [False] * 100 + [True] * 300 + [False] * 100 + [True] * 1200)  # 2 gaps
+    c = _run("C", "X", 7200.0, ([True] * 200 + [False] * 100) * 3 + [True] * 1100)                     # 3 gaps
     return a + b + c
 
 
@@ -78,18 +79,61 @@ def _break_plot(profiles: list[profileData]) -> FeaturePlcPlot:
                           initial_feature="breakDensity")
 
 
-def test_pooled_breaks_per_run_add_up_to_those_per_material() -> None:
+def _piece_values(plot: FeaturePlcPlot, feature: str, group: "int | None" = None) -> list[float]:
+    """The values of the belt pieces at 0.1 m/s that `feature` is drawn from (`group`: of that compare group)."""
+    return plot._run_level_values(feature, "rollerbandSpeed", group)[0].get(0.1, [])
+
+
+def test_a_material_holds_the_belt_pieces_of_its_runs() -> None:
     plot = _break_plot(_three_runs())
     assert list(plot._groups) == ["material", "run"]
-    pooled = {}
-    for mode, groups in (("run", 3), ("material", 2)):
-        plot._compare = mode
-        pooled[mode] = [plot._break_pooled("breakDensity", "rollerbandSpeed", g)[0.1] for g in range(groups)]
-    assert [n for _, n in pooled["run"]] == [1, 2, 3]
-    assert [n for _, n in pooled["material"]] == [1 + 3, 2]          # X = runs A + C
-    # every run has the same print length, so material X's pooled density is the mean of A's and C's
-    assert pooled["material"][0][0] == pytest.approx((pooled["run"][0][0] + pooled["run"][2][0]) / 2)
+    plot._compare = "run"   # one counted piece of 1 m per run, with 1 / 2 / 3 breaks
+    assert [_piece_values(plot, "breakDensity", g) for g in range(3)] == [pytest.approx([n], rel=0.01)
+                                                                         for n in (1.0, 2.0, 3.0)]
+    plot._compare = "material"
+    assert sorted(_piece_values(plot, "breakDensity", 0)) == pytest.approx([1.0, 3.0], rel=0.01)  # X = runs A + C
+    assert _piece_values(plot, "breakDensity", 1) == pytest.approx([2.0], rel=0.01)
+    assert plot._run_level_central("breakDensity", "rollerbandSpeed", 0)[1] == pytest.approx([2.0], rel=0.01)
     for mode in ("run", "material"):  # the radio callbacks redraw without error, in both layouts
+        plot._on_compare(mode)
+        plot._on_layout("panels")
+        plot._on_layout("overlay")
+    plt.close("all")
+
+
+def test_the_piece_ending_at_a_runs_last_filament_is_not_counted() -> None:
+    # 30 s at 0.1 m/s = 3 m = three pieces, with a break at 0.5 m and one at 2.5 m (in the last piece)
+    segment = [True] * 500 + [False] * 100 + [True] * 1900 + [False] * 100 + [True] * 400
+    plot = _break_plot(_run("A", "X", 0.0, segment))
+    assert len(plot._belt_pieces("rollerbandSpeed")) == 3 and len(plot._break_pieces("rollerbandSpeed")) == 2
+    assert _piece_values(plot, "breakDensity") == pytest.approx([1.0, 0.0], abs=0.01)   # the last piece is none
+    plt.close("all")
+    both = _break_plot(_run("A", "X", 0.0, segment) + _run("B", "Y", 3600.0, segment))
+    assert len(both._belt_pieces("rollerbandSpeed")) == 6 and len(both._break_pieces("rollerbandSpeed")) == 4
+    plt.close("all")                                                     # every run loses its own last piece
+
+
+def test_a_level_with_one_belt_piece_is_drawn_but_segments_need_four() -> None:
+    assert _min_for_box("breakDensity") == _min_for_box("filamentShare") == 1
+    assert _min_for_box("segmentLength") == _min_for_box("defectLength") == 4
+    plot = _break_plot(_run("A", "X", 0.0, [True] * 800 + [False] * 200 + [True] * 1000))  # one counted piece
+    positions, central, low, high = plot._run_level_central("breakDensity", "rollerbandSpeed")
+    assert positions == [0.1] and central == low == high == pytest.approx([1.0], rel=0.01)
+    plot._on_shape("violin")   # a single value cannot be a violin: drawn as a box, without error
+    plt.close("all")
+
+
+def test_filament_share_per_run_and_per_material() -> None:
+    # the first metre of each run is the one counted piece: 0.2 m of gap in A and B, 0.3 m in C
+    plot = FeaturePlcPlot(_three_runs(), kind="stepwise", features=("filamentShare",), channels=("rollerbandSpeed",),
+                          initial_feature="filamentShare")
+    plot._compare = "run"
+    assert [_piece_values(plot, "filamentShare", g) for g in range(3)] == [pytest.approx([share], abs=0.2)
+                                                                          for share in (80.0, 80.0, 70.0)]
+    plot._compare = "material"
+    assert sorted(_piece_values(plot, "filamentShare", 0)) == pytest.approx([70.0, 80.0], abs=0.2)  # X = A + C
+    assert plot._run_level_central("filamentShare", "rollerbandSpeed", 0)[1] == pytest.approx([75.0], abs=0.2)
+    for mode in ("run", "material"):  # drawn without error in both layouts
         plot._on_compare(mode)
         plot._on_layout("panels")
         plot._on_layout("overlay")

@@ -48,8 +48,16 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   filament, not a discrete segment: the shape analysis sorts it out (`segmentShapeStatus` 2). The 2D plots offer
   the zone as a choice (all / continuous / breaking).
 - **Break density** = how often the filament breaks at one speed: `breakDensity`, breaks per m of belt, one
-  value per ~1 m belt piece of a run's stretch on one speed level. Computed in the stepwise plot only
-  (`featurePlcTrends`), not stored.
+  value per ~1 m belt piece of a run's stretch on one speed level (the piece ending at a run's last filament
+  is left out). Computed in the stepwise plot only (`featurePlcTrends`), not stored.
+- **Filament share** = how much of the belt is covered by filament, in %: `filamentShare`, on the same belt
+  pieces as the break density. It keeps falling as the belt gets faster; the break density does not (above the
+  rupturing start more speed makes longer gaps, not more breaks).
+- **Rupturing start speed** = the belt speed (or draw ratio) from which on the filament ruptures regularly;
+  occasional ruptures happen below it too. Where the share of a speed level's belt in a breaking zone reaches
+  50 %, between the highest level still below that and the next level above (`rupturing_start_speed`). The levels
+  only bracket it. Per material or per run; a dashed line in the stepwise plot, not stored. Not to be confused
+  with the rupture start of one segment (`segmentShape`: where its end rupture begins).
 - **Segment shape** = how a segment's cross-section evolves along its length (`measure_segment_shape`):
   a start ramp, a slight **body taper** (the body starts where both the area and the width have settled), and
   usually an **abrupt end rupture**. Summarised per segment by `segmentBody{Area,Width,Height}Thinning`

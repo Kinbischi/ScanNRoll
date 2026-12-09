@@ -45,6 +45,7 @@ FEATURE_DISPLAY = {
     # field, no heat map): breaks per metre of belt and per second of printing.
     "breakDensity":     ("breakDensity",   1.0, "breaks/m"),
     "breakFrequency":   ("breakFrequency", 1.0, "breaks/s"),
+    "filamentShare":    ("filamentShare",  1.0, "%"),   # % of the belt covered by filament, per belt piece too
     # Per-segment shape features (measure_segment_shape), broadcast over the segment. Already in physical
     # units (factor 1.0), each its own colour group. NaN off a rupture / on a too-short segment.
     # Body thinning family: the taper measured on area / width (widthOuter) / height (heightP95) — a rate
@@ -209,7 +210,7 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # them under Segment), but the 3D heat-map selector collapses each EXPANDER_GROUP to a single parent
     # button (bodyThinning / segFlags) via `_selector_tokens`. Member ORDER here places the parent button.
     ("Segment", ("segmentVolume", "segmentLength", "defectLength",                    # run aggregates (top row)
-                 "breakDensity", "breakFrequency",                                     # per belt piece (stepwise only)
+                 "breakDensity", "breakFrequency", "filamentShare",                    # per belt piece (stepwise only)
                  "segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",       # body thinning \
                  "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness",  # + steadiness -> bodyThinning parent
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # rupture phase

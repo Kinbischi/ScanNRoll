@@ -82,20 +82,20 @@ def test_a_speed_plateau_does_not_continue_into_the_next_run() -> None:
     assert np.array_equal(pooled, separate, equal_nan=True)
 
 
-def test_pooled_breaks_count_what_the_single_runs_count() -> None:
+def test_runs_in_one_list_give_the_belt_pieces_of_the_single_runs() -> None:
     # both runs hold 0.1 m/s for 20 s with one break each; A ends in an empty gap and B starts with one — no
-    # print, so neither a break nor belt length (`filament_span`), and the two never join into one gap
+    # print, so neither a break nor belt length (`filament_span`), and the two never join into one gap. Each
+    # print is 1.8 m = two pieces of 0.9 m; its break lies in the first (the last piece of a run is not counted)
     a = _run("A", 0.0, [(0.1, 20.0)], [True] * 800 + [False] * 200 + [True] * 800 + [False] * 200)
-    b = _run("B", 3600.0, [(0.1, 20.0)], [False] * 200 + [True] * 900 + [False] * 100 + [True] * 800)
-    pooled = {}
+    b = _run("B", 3600.0, [(0.1, 20.0)], [False] * 200 + [True] * 500 + [False] * 100 + [True] * 1200)
+    density = {}
     for name, run in (("a", a), ("b", b), ("ab", a + b)):
         plot = FeaturePlcPlot(run, kind="stepwise", features=("breakDensity",), channels=("rollerbandSpeed",),
                               initial_feature="breakDensity")
-        pooled[name] = plot._break_pooled("breakDensity", "rollerbandSpeed")[0.1]
+        density[name] = plot._run_level_values("breakDensity", "rollerbandSpeed")[0][0.1]
     plt.close("all")
-    assert (pooled["a"][1], pooled["b"][1], pooled["ab"][1]) == (1, 1, 2)
-    assert pooled["ab"][0] == pytest.approx(2 / 3.6, rel=0.01)    # 2 x 18 s of print at 0.1 m/s
-    assert pooled["a"][0] == pytest.approx(pooled["ab"][0], rel=0.01)
+    assert density["a"] == density["b"] == pytest.approx([1 / 0.9], rel=0.01)   # one break in 0.9 m of counted belt
+    assert density["ab"] == pytest.approx(density["a"] + density["b"])          # the same two pieces, nothing joined
 
 
 def test_the_empty_belt_before_and_after_the_print_is_no_print() -> None:

@@ -9,6 +9,56 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Stepwise plot: `filamentShare` — how much of the belt is covered by filament, in %**
+  (`featurePlcTrends.py`: `FILAMENT_SHARE`, `PIECE_FEATURES` = the break features + it; `FEATURE_DISPLAY`,
+  `SELECTOR_CATEGORIES`, `PLC_FEATURES`; computed from the cache, no stored field, no reprocess). One value per
+  ~1 m belt piece, on the same pieces as the break features (each run's last piece left out) and drawn the same
+  way: one datapoint per piece, count strip, zone radio ignored. Why: the
+  break density does not say how much of the print is missing — it equals filament share / segment length, and
+  above the rupturing start more speed makes longer gaps while the segments stay about as long, so it falls
+  again (VMA 1 %: 8.1 breaks / m at 0.12 m/s, 5.9 at 0.22). The filament share keeps falling.
+  - Measured, pooled % per level (seven September runs + May Exp1): VMA 0 % 100 (0.07 m/s), 98 (0.10), 82
+    (0.12), 75 (0.13), 68 (0.16), 58 (0.19), 51 (0.22); VMA 0.5 % 100, 97 (0.10), 97 (0.11), 93 (0.12), 76
+    (0.13), 66 (0.16), 61 (0.19), 47 (0.22); VMA 1 % 100, 96 (0.10), 81 (0.11), 81 (0.12), 73 (0.13), 60 (0.16),
+    53 (0.19), 46 (0.22); May Exp1 100 (0.02, 0.04), 78 (0.06), 80 (0.08), 60 (0.10), 42 (0.14), 43 (0.16).
+    Spearman r against the belt speed: -0.83 to -0.97 per material.
+  - Code: `_cut_pieces` and `_piece_totals` take the filament flag and also return the filament belt.
+    Every existing number is unchanged (368 recorded entries of eight runs, all
+    rupturing start speeds); the regression check gained only the `filamentShare` entries, baseline re-saved.
+    Tests: `test_break_features` (the share of a piece), `test_compare_groups` (per run, per material).
+- **Stepwise plot: the rupturing start speed — the speed from which on the filament ruptures regularly**
+  (`featurePlcTrends.py`: `rupturing_start_speed`, `RUPTURING_START_SHARE`, `RUPTURING_START_CHANNELS`,
+  `FeaturePlcPlot.rupturing_start_speeds()`; computed from the cache, no stored field, no reprocess). Occasional
+  ruptures happen below it too. Rule: per level of the x channel, the share of the belt (all belt pieces of
+  the stepwise plot) that lies in a breaking zone, i.e. outside `isContinuousZone`; the rupturing start lies where
+  that share reaches 50 %, on the straight line between the highest level still below 50 % and the next level
+  above it. So every level above it is breaking. The levels only bracket it: nothing was measured between them,
+  and the value inside the interval is a convention. Defined on the belt speed and the draw ratio; follows the
+  "compare by" radio (per material = its runs pooled, or per run); ignores the zone radio.
+  - Drawn for every feature: a dashed line, the interval between the two levels shaded, the value in the legend.
+    Compare view: one line per group in its colour, nothing written (overlay), or line + shaded interval +
+    value along the line in each group's panel (panels). Each value is also logged.
+  - Measured (belt speed; all ten runs): W/C 1.375 VMA 0 % 0.110 m/s (between 0.10 and 0.12), VMA 0.5 %
+    0.116 (0.11–0.12), VMA 1 % 0.105 (0.10–0.11). Per run: Exp1Good 0.115 (0.10–0.13), Exp1Ok 0.110 (0.10–0.12),
+    Exp2Good1 0.115 (0.10–0.13), Exp2Good2 0.116 (0.11–0.12), Exp3Good1 0.105, Exp3Good2 0.105, Exp3Good3Inverse
+    0.104 (all 0.10–0.11; stepping the speed down gives the same value as stepping it up), May Exp1 0.063
+    (0.06–0.08). May Exp2 / Exp3 have one speed, so none; pooled with May Exp1 as one material they pull its
+    value to 0.069, but both are set aside in the registry (water added during the run). As a draw ratio:
+    about 1.9–2.1 for the September materials, 1.16 for May Exp1 (extrusion speed 0.0546 m/s in all of them).
+  - What the data show (read-only study, 2026-12-08): two states. September runs: below it 0–2 breaks / m at
+    irregular distances; above it 7–9 breaks / m at an almost constant 110–170 mm spacing; the switch happens
+    within one speed step, and only the levels right at it are mixed (Exp2Good2 0.12 m/s: first metre 4 breaks,
+    second 8).
+  - Rejected: break density reaching half of its highest level value (same numbers within 0.001 m/s per
+    material, but rests on small break counts and adds a second definition of "regular"); a fixed threshold in
+    breaks / m (May levels off at 4.6 / m, the September materials at 8–9 / m); filament share below 95 % (the
+    levels just below already sit at 96–98 %); a critical cross-section (segments start to rupture at about
+    200 mm², continuous filament runs at 161–187 mm²); belt speed × filament share (nearly constant above the
+    rupturing start, 0.094–0.115 m/s, because more speed makes longer gaps and not thinner filament — but it reads
+    slightly low, since the pieces are thicker than the stretched filament).
+  - Regression check: `stepwise/<channel>/rupturingStartSpeed` added to the plot numbers (May Exp1: 0.0634,
+    0.06, 0.08 on the belt speed; 1.161, 1.1, 1.46 on the draw ratio); everything else IDENTICAL; baseline
+    re-saved. Tests: `tests/test_rupturing_start_speed.py` (8).
 - **New per-profile flag `isContinuousZone`: continuous filament (occasional ruptures included) vs breaking
   zones** (`profileProcessingAlgorithms.classify_continuous_zones`, run in `profileProcessing.main` after
   `classify_long_segments`; stored in the cache — all ten processed runs reprocessed). A profile is in a
@@ -58,6 +108,43 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Piece features (break density, break frequency, filament share): the pooled ◆ is gone, and a level is drawn
+  from one belt piece on** (`featurePlcTrends.py`; user decision 2026-12-09).
+  - Removed: the pooled value of a level (all breaks / all belt, drawn as a ◆) with `_break_pooled`,
+    `_draw_pooled`, `_pooled_label` and its legend entry; the regression check no longer stores `... pooled`
+    entries. A level's value is the median (or mean) of its ~1 m pieces only. Why: now and then the filament
+    has a chance gap (sensor, a briefly clogged nozzle) or an unusually long unbroken stretch; that moves a
+    pooled value but not the median of the pieces.
+  - A level of a piece feature now gets its box / line point from ONE piece on (`MIN_PIECES_FOR_BOX`,
+    `_min_for_box`); segment and gap features keep four (`MIN_RUNS_FOR_BOX`). The four-piece rule had only been
+    inherited from the segment features: a piece already sums up about a metre of belt. Without this the levels
+    that had only a ◆ would have shown nothing: VMA 0 % 0.07 / 0.12 / 0.20 m/s, VMA 0.5 % 0.07 / 0.11 / 0.12 /
+    0.22, VMA 1 % 0.07, May Exp1 0.02 / 0.04 / 0.06 — among them the levels right at the rupturing start. Limit:
+    the median filters out an unusual piece only from three pieces on; the count strip shows the number of
+    pieces, light = fewer than four.
+  - Violin shape: a level with a single value is drawn as a box (a line) and the other levels as violins;
+    before, one such level turned every level into a box. Same picture as before wherever every level has two
+    or more values.
+  - Checked on the seven September runs + May Exp1: all 828 recorded per-piece numbers and rupturing start
+    values unchanged; which levels the segment / gap features draw unchanged. Regression check (May Exp1): only
+    the 51 `... pooled` entries dropped out, baseline re-saved. Tests: the pooled-value tests rewritten on the
+    per-piece values, one new (one piece is drawn, segments need four).
+- **Break features: the piece that ends at a run's last filament is left out** (`featurePlcTrends.py`:
+  `_break_pieces` now returns the `_belt_pieces` without it; boxes, pooled ◆ and the count strip follow). Why:
+  that piece's belt ends exactly at a filament end, so it holds one segment more than gaps. Measured inside the
+  seven September runs, a 1 m window ending at a filament end holds 0.4–0.6 break fewer than the level's
+  average (a window starting at a filament start: about 0.1 fewer — left as it is). Three of eight runs also end
+  with a run-out: a 200–240 mm gap followed by a 25–41 mm stub (Exp1Good, Exp2Good1, Exp2Good2). Together the
+  last piece read 0.5–1.6 breaks / m below the other pieces of its level (five runs where it can be compared).
+  - Effect, only at each run's last speed level; pooled breaks / m, before -> after: Exp1Good 0.22 m/s 6.40 ->
+    6.66, Exp1Ok 0.16 8.26 -> 8.71, Exp2Good2 0.22 6.02 -> 6.42, Exp3Good2 0.22 5.67 -> 5.77, May Exp1 0.16
+    4.57 -> 4.76, May Exp2 0.06 0.84 -> 0.84, May Exp3 0.06 1.50 -> 0.70 (its last piece held 13 breaks).
+    Exp3Good1 has no value at 0.22 m/s any more (its only piece there, 1.3 m, was the last). Exp2Good1 and
+    Exp3Good3Inverse lose none: their last filament lies on a stretch under 0.5 m, which gives no piece anyway.
+  - The rupturing start speed keeps all belt pieces (a share of belt has no counting effect); all its values
+    are unchanged. Regression check (May Exp1): only the break features at the last level changed (0.16 m/s:
+    5 -> 4 pieces, pooled 4.57 -> 4.76; on the one-level channels 32 -> 31 pieces); baseline re-saved. Tests:
+    two adapted (`test_compare_groups`, `test_pooling`: their breaks now lie outside the last piece), two new.
 - **Sort-out code 5 is now "erratic width", checked over the whole segment** (`segmentShape._erratic_width`,
   `ERRATIC_WIDTH_PEAK` = 1.5, `ERRATIC_WIDTH_HOLE` = 0.5, `ERRATIC_WIDTH_NORMAL` = 0.8; all ten runs reprocessed).
   It replaces "high width change" (width range over the body > 40 %, `WIDTH_CHANGE_MAX_FRAC` removed), which was

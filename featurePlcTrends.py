@@ -20,9 +20,28 @@ profiles of a per-profile feature come from (see `FeaturePlcPlot._level_counts`)
 
 **Break features** (stepwise only, computed here from the cache): `breakDensity` (breaks per m of belt) and
 `breakFrequency` (breaks per s of printing). Each run's stretch on one level of the x channel is cut into equal
-belt pieces of about 1 m (`BREAK_PIECE_M`); one value per piece, drawn like a segment feature (box from 4 pieces,
-pieces counted in the strip). A ◆ marks the POOLED value of each level — all its breaks over all its belt (or
-time) — at every level with a piece, also where there are too few pieces for a box.
+belt pieces of about 1 m (`BREAK_PIECE_M`); one value per piece, drawn like a segment feature — but from one
+piece on (`MIN_PIECES_FOR_BOX`; a piece already sums up about a metre of belt), the pieces counted in the strip
+(light bar = fewer than 4). The piece that ends at a run's last filament is left out (`_break_pieces`): its belt
+ends at a filament end, so it counts about half a break too few, and several runs end with a run-out. The value
+of a level is the median (or mean) of its pieces, so one unusual piece — a chance gap, a long unbroken stretch —
+does not move it once the level has three pieces or more.
+
+**Filament share** (`filamentShare`, %; stepwise only): how much of the belt is covered by filament, the rest
+being gaps. One value per belt piece, on the same pieces and drawn the same way as the break features
+(`PIECE_FEATURES`). Unlike the break density it keeps falling as the
+belt gets faster: above the rupturing start more speed makes longer gaps, not more breaks.
+
+**Rupturing start speed** (stepwise, on the belt speed and the draw ratio): the value from which on the filament
+ruptures regularly — occasional ruptures happen below it too. Per level, the share of the belt (all belt
+pieces, each run's last included) that lies in a breaking zone (outside `isContinuousZone`); the rupturing start
+is where that share reaches
+50 % (`RUPTURING_START_SHARE`), on the straight line between the highest level still below it and the next level
+above (`rupturing_start_speed`). The levels only bracket it — nothing was measured between them. Drawn as a dashed
+line with that interval shaded, for every feature; one per group of the compare view (overlay: only the line in
+the group's colour). Its value stands in the legend of the single view, along the line in the panels, and in
+the log. `FeaturePlcPlot.rupturing_start_speeds()` returns the numbers. The zone
+radio does not apply.
 
 Single vs multiple features (auto-switch):
 - **one** feature shown -> the rich single-feature view in real units: a box or violin per level
@@ -62,9 +81,9 @@ from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_co
 from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
-    BELT_SPEED, IDLE_SPEED, PROFILE_UNITS_TO_MM, ZONE_CHOICES, _contiguous_runs, _segment_mask, analysis_runs,
-    capture_ids, channel_levels, continuous_zone_flags, filament_span, printing_mask, profile_advance_distances,
-    run_in_zone, zone_mask,
+    BELT_SPEED, DRAW_RATIO, IDLE_SPEED, PROFILE_UNITS_TO_MM, ZONE_CHOICES, _contiguous_runs, _segment_mask,
+    analysis_runs, capture_ids, channel_levels, continuous_zone_flags, filament_span, printing_mask,
+    profile_advance_distances, run_in_zone, zone_mask,
 )
 from profilePointsClass import profileData
 
@@ -114,14 +133,30 @@ DEFECT_FEATURES = ("defectLength",)                    # per defect (run of flat
 # Break features: how often the filament breaks, computed here from the cache (no stored field). Each run's
 # stretch on one level of the x channel is cut into equal belt pieces of about BREAK_PIECE_M (`_cut_pieces`);
 # one value per piece. A break = a gap with filament on both sides (`_break_starts`), as isContinuousZone counts
-# them. Each level also gets its POOLED value (◆): all its breaks / all its belt or time (`_break_pooled`).
+# them. The piece that ends at a run's last filament is no datapoint (`_break_pieces`): it counts too few breaks.
 # breakFrequency is probably temporary (2026-12).
 BREAK_FEATURES = ("breakDensity", "breakFrequency")  # breaks / m, breaks / s
+# Filament share: how much of the belt is covered by filament — the rest is gaps. One value per belt piece like
+# the break features (same pieces, drawn the same way). Unlike the break density it
+# keeps falling as the belt gets faster: above the rupturing start more speed makes longer gaps, not more breaks.
+FILAMENT_SHARE = "filamentShare"                     # % of the belt
+PIECE_FEATURES = (*BREAK_FEATURES, FILAMENT_SHARE)   # the features with one value per belt piece
+_PERCENT = 100.0            # share (0-1) -> %
 BREAK_PIECE_M = 1.0         # belt length of a piece (m): a stretch of L m is cut into round(L / 1 m) equal pieces
-_POOLED_MARKER = "D"        # marker of a level's pooled break value (a diamond)
-_POOLED_COLOUR = "crimson"  # its colour in the single view (compare view: the group's colour)
-RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES + BREAK_FEATURES
-MIN_RUNS_FOR_BOX = 4        # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
+RUN_FEATURES = SEGMENT_FEATURES + DEFECT_FEATURES + PIECE_FEATURES
+# Rupturing start speed: the value of the x channel (the belt speed, or the draw ratio) from which on the filament
+# ruptures regularly; occasional ruptures happen below it too. Per level, the share of the belt (all belt pieces,
+# `_belt_pieces`) that lies in a breaking zone (outside `isContinuousZone`) is taken; the rupturing start is
+# where that share reaches RUPTURING_START_SHARE, linear between the highest level still below it and the next level
+# above (`rupturing_start_speed`). The levels only bracket it: nothing was measured between them.
+RUPTURING_START_SHARE = 0.5                          # share of a level's belt in a breaking zone that marks it
+RUPTURING_START_CHANNELS = (BELT_SPEED, DRAW_RATIO)  # the x channels it is defined on (what stretches the filament)
+_RUPTURING_START_COLOUR = "0.25"    # its line / label colour where one group is drawn (compare view: the group colour)
+_RUPTURING_START_BAND_ALPHA = 0.10  # opacity of the shaded interval between the two levels around it
+MIN_RUNS_FOR_BOX = 4       # a level needs > 3 surviving runs to draw a box/violin; else only the n= count is shown
+MIN_PIECES_FOR_BOX = 1     # ... of a piece feature: one belt piece is enough. A piece already sums up ~1 m of belt
+                           # (about 8 breaks where the filament breaks regularly), unlike one segment. The median
+                           # only filters out an unusual piece from 3 pieces on (count strip: light = fewer than 4)
 _LAYOUTS = ("overlay", "panels")  # stepwise compare view: the groups as lines on one axes / one box-plot panel each
 MAX_PANEL_COLUMNS = 4       # "panels" layout: up to this many groups in one row; more are split over two rows
 
@@ -192,6 +227,8 @@ class FeaturePlcPlot:
         self._zone_kept = continuous_zone_flags(profs)
         self._ymode = "keep"    # multi-feature overlay y-axis: "keep" real unit when shared, else "scale" (0-1)
         self._suppress = False  # re-entrancy guard for the continuous x-panel's single-select behaviour
+        self._rupturing_starts: dict = {}         # (channel, compare mode, group) -> rupturing start speed (stepwise)
+        self._rupturing_logged: set = set()       # (channel, compare mode) whose rupturing start speeds were logged
 
         if kind == "continuous":
             # Any subject on either axis: one shared pool of features + channels. x = single-select
@@ -270,16 +307,24 @@ class FeaturePlcPlot:
                 self._runs[kind_key].append((idx, values, continuous))
         # break features: where the breaks are, the belt between each run's first and last filament (the empty
         # lead-in / run-out is no print), the belt travel per profile (m) and the deposition speed (for
-        # breaks / s); the belt pieces of each channel are cut on first use (`_break_pieces`)
+        # breaks / s); the belt pieces of each channel are cut on first use (`_belt_pieces`)
         self._full_capture = capture
+        self._full_zone = continuous_zone_flags(profiles)  # for the share of a level's belt in a breaking zone
         self._full_break = _break_starts(seg, capture)
+        self._full_filament = seg  # filament flag per profile (for the filament share of a belt piece)
         self._full_span = filament_span(seg, printing, capture)
         self._full_dist_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
         self._full_dep_speed = _feature_values(profiles, BELT_SPEED)  # read at deposition
-        self._pieces: dict[str, list] = {}
+        self._pieces: dict[str, list] = {}   # channel -> all belt pieces (`_belt_pieces`)
+        self._counted: dict[str, list] = {}  # channel -> the pieces the break features count (`_break_pieces`)
+        # the last filament profile of every run's span: the piece that ends there is no datapoint of the break
+        # features (see `_break_pieces`)
+        last_of_span = self._full_span.copy()
+        last_of_span[:-1] &= ~(self._full_span[1:] & (capture[1:] == capture[:-1]))
+        self._span_ends = {int(i) for i in np.flatnonzero(last_of_span)}
         # per-run normalisation scale for the run features (break features: their pieces on the initial channel)
         for f in self._features:
-            if f in BREAK_FEATURES:
+            if f in PIECE_FEATURES:
                 vals = np.array([v[f] for _, _, v in self._break_pieces(self._channel)], dtype=float)
             elif f in RUN_FEATURES:
                 bucket = "segment" if f in SEGMENT_FEATURES else "defect"
@@ -290,17 +335,33 @@ class FeaturePlcPlot:
                 self._scale[f] = _scale_range(vals, CLIP_PERCENTILE)
 
     def _break_pieces(self, channel: str) -> list[tuple[float, np.ndarray, dict[str, float]]]:
-        """The belt pieces of the break features on `channel` (cut once per channel, then kept): every run's
-        stretch of printing profiles on one level of the channel — only between the run's first and last
-        filament (`filament_span`) — cut by `_cut_pieces`. Each entry is (level, profile indices into the full
-        list, {break feature: value})."""
+        """The belt pieces the piece features (`PIECE_FEATURES`: break features, filament share) count on
+        `channel`: the `_belt_pieces` without the piece that ends at a run's last filament (the end of its
+        `filament_span`).
+
+        That piece is left out because it counts too few breaks. Its belt ends exactly at a filament end, so it
+        holds one segment more than gaps: about half a break too few where the filament breaks regularly
+        (measured: 0.4-0.6 in a 1 m window). Several runs also end with a run-out — a long gap and a short stub.
+        A run whose last filament lies on a stretch too short for a piece, or on a transient, loses none.
+        """
+        if channel not in self._counted:
+            self._counted[channel] = [piece for piece in self._belt_pieces(channel)
+                                      if int(piece[1][-1]) not in self._span_ends]
+        return self._counted[channel]
+
+    def _belt_pieces(self, channel: str) -> list[tuple[float, np.ndarray, dict[str, float]]]:
+        """All belt pieces on `channel` (cut once per channel, then kept): every run's stretch of printing
+        profiles on one level of the channel — only between the run's first and last filament
+        (`filament_span`) — cut by `_cut_pieces`. Each entry is (level, profile indices into the full list,
+        {piece feature: value}). The piece features count them without each run's last (`_break_pieces`); the
+        rupturing start speed takes them all."""
         if channel not in self._pieces:
             level, printing = self._full_level[channel], self._full_printing & self._full_span
             pieces = []
             for lv in np.unique(level[printing & np.isfinite(level)]):
                 for stretch in _contiguous_runs(printing & (level == lv), self._full_capture):
                     pieces.extend((float(lv), idx, values) for idx, values in _cut_pieces(
-                        stretch, self._full_dist_m, self._full_break, self._full_dep_speed))
+                        stretch, self._full_dist_m, self._full_break, self._full_dep_speed, self._full_filament))
             self._pieces[channel] = pieces
         return self._pieces[channel]
 
@@ -350,7 +411,7 @@ class FeaturePlcPlot:
         "compare by" mode. A break feature takes one value per belt piece instead (`_break_pieces`; every
         piece sits on one level by construction; the zone choice does not apply).
         """
-        if feature in BREAK_FEATURES:
+        if feature in PIECE_FEATURES:
             return self._break_level_values(feature, channel, group)
         bucket = "segment" if feature in SEGMENT_FEATURES else "defect"
         chan, level, printing = self._full_chan[channel], self._full_level[channel], self._full_printing
@@ -389,40 +450,95 @@ class FeaturePlcPlot:
             counts[lv] = counts.get(lv, 0) + 1
         return per_level, counts
 
-    def _break_pooled(self, feature: str, channel: str, group: "int | None" = None
-                      ) -> "dict[float, tuple[float, int]]":
-        """The POOLED value of a break feature per level of `channel`: all breaks of the level's belt pieces over
-        all their belt (`breakDensity`, breaks / m) or all their printing time (`breakFrequency`, breaks / s;
-        only the pieces with a valid deposition speed). `group`: only the pieces of that compare group. Returns
-        level -> (pooled value, number of breaks); a level without a piece is absent."""
+    # --- rupturing start speed --------------------------------------------------------------------
+    def _breaking_share(self, channel: str, group: "int | None" = None) -> dict[float, float]:
+        """Per level of `channel`, the share (0-1) of its belt that lies in a breaking zone (outside
+        `isContinuousZone`), over all belt pieces (`_belt_pieces` — each run's last piece included: a share of
+        belt has no counting effect at a run's end). `group`: only the pieces of that compare group. The zone
+        choice does not apply."""
         member = self._group_full[self._compare]
-        totals: dict[float, list[float]] = {}  # level -> [breaks, metres or seconds]
-        for lv, idx, _ in self._break_pieces(channel):
+        totals: dict[float, list[float]] = {}  # level -> [metres in a breaking zone, metres]
+        for lv, idx, _ in self._belt_pieces(channel):
             if group is not None and member[int(idx[0])] != group:
                 continue
-            n_breaks, metres, seconds = _piece_totals(idx, self._full_dist_m, self._full_break, self._full_dep_speed)
-            amount = metres if feature == "breakDensity" else seconds
-            if not np.isfinite(amount):
-                continue
+            metres = self._full_dist_m[idx]
             entry = totals.setdefault(lv, [0.0, 0.0])
-            entry[0] += n_breaks
-            entry[1] += amount
-        return {lv: (n / amount, int(n)) for lv, (n, amount) in totals.items() if amount > 0}
+            entry[0] += float(metres[~self._full_zone[idx]].sum())
+            entry[1] += float(metres.sum())
+        return {lv: breaking / total for lv, (breaking, total) in totals.items() if total > 0}
 
-    def _draw_pooled(self, feature: str, channel: str, ax: plt.Axes, colour: "str | tuple",
-                     group: "int | None" = None, label: "str | None" = None,
-                     scale: "tuple[str, dict[str, float]] | bool | None" = False) -> None:
-        """Mark a break feature's pooled value (`_break_pooled`) at every level with a piece on `ax` as a ◆.
-        `scale` = False: in the feature's real unit; else mapped like the multi-feature overlay (`_overlay_y`)."""
-        pooled = self._break_pooled(feature, channel, group)
-        if not pooled:
+    def _rupturing_start(self, channel: str, group: "int | None" = None) -> "tuple[float, float, float] | None":
+        """The rupturing start speed on `channel` as (value, lower level, upper level) in the channel's display
+        unit (`rupturing_start_speed` on `_breaking_share`); None on a channel it is not defined on
+        (`RUPTURING_START_CHANNELS`) or where the levels do not bracket it. `group`: of that group of the active
+        "compare by" mode. Worked out once per (channel, compare mode, group)."""
+        if self._kind != "stepwise" or channel not in RUPTURING_START_CHANNELS:
+            return None
+        key = (channel, self._compare, group)
+        if key not in self._rupturing_starts:
+            shares = self._breaking_share(channel, group)
+            levels = np.array(sorted(shares))
+            self._rupturing_starts[key] = rupturing_start_speed(levels, np.array([shares[lv] for lv in levels]))
+        return self._rupturing_starts[key]
+
+    def rupturing_start_speeds(self) -> "dict[str, tuple[float, float, float] | None]":
+        """The rupturing start speed of every group of the active "compare by" mode on the current x channel.
+
+        Returns group label -> (rupturing start, lower level, upper level) in the channel's display unit (m/s on
+        the belt speed, a ratio on the draw ratio), or None where the group's levels do not bracket it or the
+        channel has none. One group (a single run, or an untagged list) has the label of that group ("" when
+        untagged). Empty for the continuous kind.
+        """
+        if self._kind != "stepwise":
+            return {}
+        groups = self._groups[self._compare]
+        if len(groups) == 1:
+            return {groups[0].label: self._rupturing_start(self._channel)}
+        return {group.label: self._rupturing_start(self._channel, number) for number, group in enumerate(groups)}
+
+    def _log_rupturing_starts(self) -> None:
+        """Log the rupturing start speed of every group, once per (x channel, compare mode) — the numbers to read
+        off, one line per group."""
+        key = (self._channel, self._compare)
+        if self._kind != "stepwise" or self._channel not in RUPTURING_START_CHANNELS or key in self._rupturing_logged:
             return
-        pos = sorted(pooled)
-        y = np.array([pooled[lv][0] for lv in pos])
-        if scale is not False:
-            y = self._overlay_y(feature, y, y, y, scale)[0]
-        ax.plot(pos, y, linestyle="none", marker=_POOLED_MARKER, markersize=7, color=colour,
-                markeredgecolor="black", markeredgewidth=0.6, zorder=5, label=label or "_nolegend_")
+        self._rupturing_logged.add(key)
+        unit = FEATURE_DISPLAY[self._channel][2]
+        for label, found in self.rupturing_start_speeds().items():
+            name = label or "all profiles"
+            if found is None:
+                logger.info("Rupturing start (%s) %s: not bracketed by the levels", self._channel, name)
+            else:
+                logger.info("Rupturing start (%s) %s: %.3g %s, between %g and %g", self._channel, name,
+                            found[0], unit, found[1], found[2])
+
+    def _rupturing_start_text(self, channel: str, found: tuple[float, float, float]) -> str:
+        """The label of the rupturing start line: its value with the channel's unit and the two levels around
+        it."""
+        unit = FEATURE_DISPLAY[channel][2]
+        value = f"{found[0]:.3g} {unit}" if unit else f"{found[0]:.3g}"
+        return f"rupturing start {value}  ({found[1]:g} – {found[2]:g})"
+
+    def _draw_rupturing_start(self, ax: plt.Axes, channel: str, colour: "str | tuple", group: "int | None" = None,
+                            band: bool = True, value_as: "str | None" = None) -> bool:
+        """Mark the rupturing start speed (`_rupturing_start`) on `ax`: a dashed vertical line, with `band` the
+        interval between the two levels around it shaded. `value_as` says where its value is written: "legend"
+        (the line gets a legend entry; the caller draws the legend), "along" (small, along the line — for the
+        narrow panels) or None (the caller writes it). Draws nothing where there is none; returns whether it
+        drew. Call it after the y-axis is set and before the x-axis is fixed."""
+        found = self._rupturing_start(channel, group)
+        if found is None:
+            return False
+        value, lower, upper = found
+        text = self._rupturing_start_text(channel, found)
+        if band:
+            ax.axvspan(lower, upper, color=colour, alpha=_RUPTURING_START_BAND_ALPHA, linewidth=0, zorder=0)
+        ax.axvline(value, color=colour, linestyle="--", linewidth=1.3, zorder=4,
+                   label=text if value_as == "legend" else "_nolegend_")
+        if value_as == "along":  # x in data coords, y in axes fraction; upright, 3 points left of the line
+            ax.annotate(text, xy=(value, 0.86), xycoords=ax.get_xaxis_transform(), xytext=(-3, 0),
+                        textcoords="offset points", rotation=90, ha="right", va="top", fontsize=7, color=colour)
+        return True
 
     def _binned_trend(self, xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, ...]:
         """Central stat (+ spread band, per the stat toggle) of ys within `N_TREND_BINS` quantile bins
@@ -674,6 +790,7 @@ class FeaturePlcPlot:
             self._count_ax.set_visible(strip)
             self.ax.set_position(_MAIN_ABOVE_STRIP if strip else _MAIN_RECT)
         counted: list[tuple[str, "str | tuple", "int | None"]] = []  # (feature, colour, group) for the strip
+        self._log_rupturing_starts()
 
         if not visible:
             self.ax.text(0.5, 0.5, "no feature selected", ha="center", va="center",
@@ -752,16 +869,13 @@ class FeaturePlcPlot:
             else:
                 pos, cen, blo, bhi = self._regular_level_central(feature, x, levels, member == number)
             label = self._group_label(group, self._group_spearman(feature, x, member, number))
-            if feature in BREAK_FEATURES:  # the pooled ◆ also stands where the group has too few pieces for a line
-                self._draw_pooled(feature, self._channel, self.ax, group.colour, number,
-                                  label=None if pos else label)
             if not pos:
                 continue
             self.ax.plot(pos, cen, marker="o", lw=1.8, color=group.colour, label=label)
             self.ax.fill_between(pos, blo, bhi, color=group.colour, alpha=0.15)
-        if feature in BREAK_FEATURES:  # a legend entry explaining the ◆
-            self.ax.plot([], [], linestyle="none", marker=_POOLED_MARKER, color="0.6", markeredgecolor="black",
-                         markeredgewidth=0.6, label=_pooled_label(feature))
+            # the group's rupturing start speed: only the line (the shaded intervals of several groups would lie
+            # on top of each other, and the value is not written into the legend)
+            self._draw_rupturing_start(self.ax, self._channel, group.colour, number, band=False)
         self._set_feature_ylabel(feature)
         if self.ax.get_legend_handles_labels()[0]:
             self.ax.legend(loc="best", fontsize=9, title=self._band_name(), title_fontsize=9)
@@ -794,8 +908,6 @@ class FeaturePlcPlot:
             self._panel_axes.append(panel)
             if feature in RUN_FEATURES:
                 self._draw_run_boxes(feature, self._channel, levels, panel, number, small=True)
-                if feature in BREAK_FEATURES:
-                    self._draw_pooled(feature, self._channel, panel, group.colour, number)
             else:
                 data = [(float(lv), yv[(x == lv) & np.isfinite(yv) & (member == number)]) for lv in levels]
                 data = [(lv, d) for lv, d in data if d.size]
@@ -805,6 +917,7 @@ class FeaturePlcPlot:
             panel.set_title(self._group_label(group, self._group_spearman(feature, x, member, number)), fontsize=9)
             panel.spines["top"].set_color(group.colour)  # the group's colour as a bar under its title (a light
             panel.spines["top"].set_linewidth(4)         # shade is hard to read as title text)
+            self._draw_rupturing_start(panel, self._channel, _RUPTURING_START_COLOUR, number, value_as="along")
             self._apply_fixed_xaxis(levels, panel)
             panel.tick_params(labelsize=7, labelleft=(column == 0))
             panel.tick_params(axis="x", labelrotation=90)
@@ -865,10 +978,11 @@ class FeaturePlcPlot:
                 line, = self.ax.plot(pos, y, marker="o", lw=1.5,
                                      label=self._step_legend_label(f, channel))
                 self.ax.fill_between(pos, ylo, yhi, color=line.get_color(), alpha=0.15)
-                if f in BREAK_FEATURES:
-                    self._draw_pooled(f, channel, self.ax, line.get_color(), scale=scale)
                 counted.append((f, line.get_color(), None))
             self._set_overlay_ylabel(scale)
+        if self._draw_rupturing_start(self.ax, channel, _RUPTURING_START_COLOUR, value_as="legend"):
+            # its value stands in the legend (redrawn here: the line was added after the legend of the view)
+            self.ax.legend(loc="upper right" if len(visible) == 1 else "best", fontsize=9)
         self._apply_fixed_xaxis(levels)
         return counted
 
@@ -878,23 +992,28 @@ class FeaturePlcPlot:
         `ax` (default: the main axes)."""
         ax = self.ax if ax is None else ax
         width = 0.6 * float(np.min(np.diff(positions))) if len(positions) > 1 else 0.5
-        if self._shape == "violin" and all(d.size >= 2 for d in data):  # KDE needs >=2 points
-            ax.violinplot(data, positions=positions, widths=width, showextrema=True,
+        # a violin needs >= 2 points (KDE); a level with a single value (e.g. one belt piece) is drawn as a box
+        as_violin = [self._shape == "violin" and d.size >= 2 for d in data]
+        if any(as_violin):
+            ax.violinplot([d for d, v in zip(data, as_violin) if v],
+                          positions=[p for p, v in zip(positions, as_violin) if v], widths=width, showextrema=True,
                           showmedians=(self._stat == "median"), showmeans=(self._stat == "mean"))
-        else:
-            box_kwargs = dict(positions=positions, widths=width, showfliers=True, manage_ticks=False)
+        if not all(as_violin):
+            box_kwargs = dict(positions=[p for p, v in zip(positions, as_violin) if not v], widths=width,
+                              showfliers=True, manage_ticks=False)
             if self._stat == "mean":  # show the mean line, hide the (default) median line
                 box_kwargs.update(showmeans=True, meanline=True, medianprops={"linewidth": 0})
-            ax.boxplot(data, **box_kwargs)
+            ax.boxplot([d for d, v in zip(data, as_violin) if not v], **box_kwargs)
 
     def _draw_run_boxes(self, feature: str, channel: str, levels: np.ndarray, ax: plt.Axes,
                         group: "int | None" = None, small: bool = False, counts_as_text: bool = True) -> bool:
-        """A run feature on `ax`: box/violin from per-run values where a level has > 3 runs, plus (with
+        """A run feature on `ax`: box/violin from per-run values where a level has enough of them (`_min_for_box`:
+        4 segments / gaps, 1 belt piece), plus (with
         `counts_as_text`) an n= count above every level (shown even where the box is suppressed; the single
         view has the count strip instead). `group` restricts it to one group of the compare view; `small`
         writes the counts small and upright (narrow panels). Returns whether any box was drawn."""
         per_level, counts = self._run_level_values(feature, channel, group)
-        positions = [float(lv) for lv in levels if counts.get(float(lv), 0) >= MIN_RUNS_FOR_BOX]
+        positions = [float(lv) for lv in levels if counts.get(float(lv), 0) >= _min_for_box(feature)]
         if positions:
             self._draw_box_or_violin(positions, [np.array(per_level[p]) for p in positions], ax)
         if counts_as_text:
@@ -902,12 +1021,8 @@ class FeaturePlcPlot:
         return bool(positions)
 
     def _draw_run_single(self, feature: str, channel: str, levels: np.ndarray) -> None:
-        """Single run feature on the main axes (see `_draw_run_boxes`), with its y-label and Spearman r; a break
-        feature also gets its pooled value per level (◆)."""
+        """Single run feature on the main axes (see `_draw_run_boxes`), with its y-label and Spearman r."""
         self._draw_run_boxes(feature, channel, levels, self.ax, counts_as_text=False)
-        if feature in BREAK_FEATURES:
-            self._draw_pooled(feature, channel, self.ax, _POOLED_COLOUR, label=_pooled_label(feature))
-            self.ax.legend(loc="upper right", fontsize=9)
         self._set_single_ylabel(feature, self._feature_spearman(feature, channel))
 
     def _level_counts(self, feature: str, levels: np.ndarray, group: "int | None" = None
@@ -918,10 +1033,10 @@ class FeaturePlcPlot:
         the zone choice, on one level, a value for this feature), or a break feature's belt pieces. A
         per-profile feature: the segments the shown profiles with a value (in the zone choice) come from (a
         segment spanning two levels counts at both). `group` = one group of the compare view. Returns
-        (level -> count, what is counted, whether a box needs `MIN_RUNS_FOR_BOX` of them)."""
+        (level -> count, what is counted, whether its bar is drawn light below `MIN_RUNS_FOR_BOX`)."""
         if feature in RUN_FEATURES:
             _, counts = self._run_level_values(feature, self._channel, group)
-            noun = ("belt pieces" if feature in BREAK_FEATURES else "gaps" if feature in DEFECT_FEATURES
+            noun = ("belt pieces" if feature in PIECE_FEATURES else "gaps" if feature in DEFECT_FEATURES
                     else "segments")
             return counts, noun, True
         xr, yv = self._in_zone(self._level[self._channel]), self._phys[feature]
@@ -934,14 +1049,16 @@ class FeaturePlcPlot:
     def _draw_count_strip(self, counted: list, levels: np.ndarray) -> None:
         """The count strip under the stepwise plot: per level, how many segments (or gaps) the drawn numbers
         rest on (`_level_counts`) — one bar per entry of `counted` ((feature, colour, group)), side by side in
-        their colours. A run feature's bar is light where it has fewer than `MIN_RUNS_FOR_BOX` (no box / no
-        line point there). With one entry each bar carries its number."""
+        their colours. A run feature's bar is light where it has fewer than `MIN_RUNS_FOR_BOX`: no box / line
+        point there for a segment or gap feature; for a piece feature a value resting on few pieces. With one
+        entry each bar carries its number."""
         ax = self._count_ax
         if not counted or levels.size == 0:
             return
         gap = float(np.min(np.diff(levels))) if levels.size > 1 else 1.0
         width = _COUNT_BAR_SPAN * gap / len(counted)
-        nouns, kinds, light, top = set(), set(), False, 1
+        nouns, kinds, top = set(), set(), 1
+        light = {True: False, False: False}  # a light bar was drawn: for a piece feature / for another run feature
         for k, (feature, colour, group) in enumerate(counted):
             counts, noun, gated = self._level_counts(feature, levels, group)
             nouns.add(noun)
@@ -950,7 +1067,7 @@ class FeaturePlcPlot:
             for lv in levels:
                 n = counts.get(float(lv), 0)
                 dim = gated and n < MIN_RUNS_FOR_BOX
-                light |= dim and n > 0
+                light[feature in PIECE_FEATURES] |= dim and n > 0
                 top = max(top, n)
                 if n:
                     ax.bar(float(lv) + offset, n - _COUNT_AXIS_FLOOR, width=width, bottom=_COUNT_AXIS_FLOOR,
@@ -968,13 +1085,14 @@ class FeaturePlcPlot:
         ax.tick_params(labelsize=8)
         ax.grid(True, axis="y", alpha=0.3)
         notes = []
-        light_note = f"; light = fewer than {MIN_RUNS_FOR_BOX} (no box)" if light else ""
-        if any(f in RUN_FEATURES and f not in BREAK_FEATURES for f, _, _ in counted):
-            notes.append("per segment / gap: kept segments, gaps between filament, on one level" + light_note)
-            light_note = ""
-        if any(f in BREAK_FEATURES for f, _, _ in counted):
-            notes.append(f"per belt piece: each run's stretch on one level cut into ~{BREAK_PIECE_M:g} m pieces"
-                         + (", all zones" if self._zone != "all" else "") + light_note)
+        few = f"; light = fewer than {MIN_RUNS_FOR_BOX}"
+        if any(f in RUN_FEATURES and f not in PIECE_FEATURES for f, _, _ in counted):
+            notes.append("per segment / gap: kept segments, gaps between filament, on one level"
+                         + (few + " (no box)" if light[False] else ""))
+        if any(f in PIECE_FEATURES for f, _, _ in counted):
+            notes.append(f"per belt piece: each run's stretch on one level cut into ~{BREAK_PIECE_M:g} m pieces, "
+                         "without the run's last"
+                         + (", all zones" if self._zone != "all" else "") + (few if light[True] else ""))
         if False in kinds:
             notes.append("per profile: the segments the profiles come from")
         ax.set_title("counted " + "  |  ".join(notes), fontsize=8, loc="left", color="0.35", pad=3)
@@ -995,12 +1113,12 @@ class FeaturePlcPlot:
         return pos, cen, blo, bhi
 
     def _run_level_central(self, feature: str, channel: str, group: "int | None" = None):
-        """Per-level (central, band) of a run feature over its per-run values, at levels with > 3 runs
-        (`group`: only that group's segments / defects)."""
+        """Per-level (central, band) of a run feature over its per-run values, at levels with enough of them
+        (`_min_for_box`: 4 segments / gaps, 1 belt piece; `group`: only that group's)."""
         per_level, counts = self._run_level_values(feature, channel, group)
         pos, cen, blo, bhi = [], [], [], []
         for lv in sorted(per_level):
-            if counts[lv] >= MIN_RUNS_FOR_BOX:
+            if counts[lv] >= _min_for_box(feature):
                 c, band_lo, band_hi = self._central(np.array(per_level[lv]))
                 pos.append(lv); cen.append(c); blo.append(band_lo); bhi.append(band_hi)
         return pos, cen, blo, bhi
@@ -1111,13 +1229,14 @@ def _break_starts(seg: np.ndarray, capture: np.ndarray) -> np.ndarray:
 
 
 def _cut_pieces(stretch: np.ndarray, dist_m: np.ndarray, breaks: np.ndarray, speed: np.ndarray,
-                piece_m: float = BREAK_PIECE_M) -> list[tuple[np.ndarray, dict[str, float]]]:
+                filament: np.ndarray, piece_m: float = BREAK_PIECE_M) -> list[tuple[np.ndarray, dict[str, float]]]:
     """Cut one stretch (profile indices of one run on one level) into round(length / `piece_m`) equal belt pieces
-    and measure the breaks in each: `breakDensity` (breaks per m of belt), `breakFrequency` (breaks per s of
-    printing — the piece's time at the deposition speed `speed`, m/s; NaN where that speed is not valid). A
-    stretch shorter than half a piece gives none.
+    and measure each (`PIECE_FEATURES`): `breakDensity` (breaks per m of belt), `breakFrequency` (breaks per s
+    of printing — the piece's time at the deposition speed `speed`, m/s; NaN where that speed is not valid) and
+    `filamentShare` (% of the piece's belt covered by filament). A stretch shorter than half a piece gives none.
 
-    `dist_m` = belt travel per profile (m), `breaks` = `_break_starts`; both over the full profile list."""
+    `dist_m` = belt travel per profile (m), `breaks` = `_break_starts`, `filament` = the filament flag per
+    profile (`_segment_mask`); all over the full profile list."""
     length = float(dist_m[stretch].sum())
     count = int(round(length / piece_m))
     if count == 0:
@@ -1127,27 +1246,60 @@ def _cut_pieces(stretch: np.ndarray, dist_m: np.ndarray, breaks: np.ndarray, spe
     pieces = []
     for number in range(count):
         idx = stretch[part == number]
-        n_breaks, metres, seconds = _piece_totals(idx, dist_m, breaks, speed)
+        n_breaks, metres, seconds, filament_m = _piece_totals(idx, dist_m, breaks, speed, filament)
         if metres <= 0.0:
             continue
         pieces.append((idx, {"breakDensity": n_breaks / metres,
-                             "breakFrequency": n_breaks / seconds}))
+                             "breakFrequency": n_breaks / seconds,
+                             FILAMENT_SHARE: _PERCENT * filament_m / metres}))
     return pieces
 
 
-def _piece_totals(idx: np.ndarray, dist_m: np.ndarray, breaks: np.ndarray, speed: np.ndarray
-                  ) -> tuple[int, float, float]:
-    """(breaks, metres of belt, seconds of printing) of the profiles `idx`: the seconds from each profile's belt
-    travel at the deposition speed `speed` (m/s); NaN where that speed is not valid for all of them."""
+def rupturing_start_speed(levels: np.ndarray, breaking_share: np.ndarray, share: float = RUPTURING_START_SHARE
+                        ) -> "tuple[float, float, float] | None":
+    """The channel value from which on the filament ruptures regularly, from the share of each level's belt
+    that lies in a breaking zone.
+
+    `lower` is the highest level whose share is still below `share` and `upper` the next level above it, so
+    every level above `lower` is breaking. The value lies where the share reaches `share` on the straight line
+    between the two. The levels only bracket it: nothing was measured between them.
+
+    Args:
+        levels: the channel's levels, in any order and in the channel's unit (m/s for the belt speed).
+        breaking_share: per level, the share (0-1) of its belt in a breaking zone.
+        share: the share that marks the rupturing start.
+
+    Returns:
+        (rupturing start, lower level, upper level) in the unit of `levels`, or None when no level is below
+        `share` (it lies below the lowest level), when the highest level is below `share` (it was not reached),
+        or with fewer than two levels.
+    """
+    order = np.argsort(levels)
+    lv = np.asarray(levels, dtype=float)[order]
+    s = np.asarray(breaking_share, dtype=float)[order]
+    below = np.flatnonzero(s < share)
+    if below.size == 0 or int(below[-1]) == lv.size - 1:
+        return None
+    k = int(below[-1])
+    value = lv[k] + (share - s[k]) / (s[k + 1] - s[k]) * (lv[k + 1] - lv[k])
+    return float(value), float(lv[k]), float(lv[k + 1])
+
+
+def _piece_totals(idx: np.ndarray, dist_m: np.ndarray, breaks: np.ndarray, speed: np.ndarray,
+                  filament: np.ndarray) -> tuple[int, float, float, float]:
+    """(breaks, metres of belt, seconds of printing, metres of belt covered by filament) of the profiles `idx`:
+    the seconds from each profile's belt travel at the deposition speed `speed` (m/s), NaN where that speed is
+    not valid for all of them; `filament` = the filament flag per profile."""
     metres = float(dist_m[idx].sum())
     v = speed[idx]
     seconds = float(np.sum(dist_m[idx] / v)) if np.all(np.isfinite(v) & (v > 0)) else np.nan
-    return int(breaks[idx].sum()), metres, seconds
+    return int(breaks[idx].sum()), metres, seconds, float(dist_m[idx][filament[idx]].sum())
 
 
-def _pooled_label(feature: str) -> str:
-    """Legend text of the pooled ◆ of a break feature."""
-    return "pooled: all breaks / all " + ("belt" if feature == "breakDensity" else "printing time")
+def _min_for_box(feature: str) -> int:
+    """How many datapoints of a run feature a level needs to get its box / line point: `MIN_PIECES_FOR_BOX` belt
+    pieces for a piece feature, `MIN_RUNS_FOR_BOX` segments or gaps otherwise."""
+    return MIN_PIECES_FOR_BOX if feature in PIECE_FEATURES else MIN_RUNS_FOR_BOX
 
 
 def _write_level_counts(ax: plt.Axes, levels: np.ndarray, counts: dict, small: bool = False) -> None:
