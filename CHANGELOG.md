@@ -9,6 +9,57 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Stepwise plot: `massBalanceTotal` — the mass balance per run and speed level, all belt added up**
+  (`featurePlcTrends.py`: `MASS_BALANCE_TOTAL`, `LEVEL_TOTAL_FEATURES`, `_level_totals`;
+  `profileProcessingAlgorithms.run_level_profiles`, which `mass_balance_table` now uses too — its output is
+  unchanged). One value per run and level of the x channel: all the filament volume of the run's belt on that
+  level (printing profiles between its first and last filament) over all the volume pumped meanwhile; a level
+  needs 0.5 m of belt (`BALANCE_MIN_LEVEL_BELT_M`). Drawn like the piece features (from one value on, a thin
+  line at 100 %, no zone choice), counted as "runs" in the strip. On the belt speed it is exactly the per-level
+  number of the mass-balance table (checked: no difference on the eight runs).
+  - Against the per-piece `massBalance` (median of the ~1 m pieces), per material and level, seven September
+    runs + May Exp1: within 2 points at 25 of 33 levels, above 5 points at 5, largest 11.9. Where they differ:
+    (a) May Exp1 at 0.06 / 0.10 / 0.14 m/s (-8 / -5 / -12 points) — the three levels with a long gap; the total
+    counts the gap, the median of the pieces leaves that piece aside; (b) VMA 0.5 % at 0.16 / 0.19 m/s (+9
+    points) — its two runs disagree (Exp2Good1 104 / 106 %, Exp2Good2 121 / 126 %): the total weighs every run
+    equally, the pieces every metre of belt; (c) each run's last level, where the total includes the run-out.
+  - Open: Exp2Good2 reads 121 % at 0.16 m/s and 126 % at 0.19 m/s (whole run 112 %, the other September runs
+    104–107 %) — not looked into.
+  - Tests: two new in `tests/test_mass_balance.py`. Regression check: only the `massBalanceTotal` entries are
+    new; baseline re-saved. All existing per-piece numbers, the table and the rupturing start values unchanged.
+- **Mass balance: the filament volume the sensor finds against the volume the pumps delivered**
+  (`profileProcessingAlgorithms.py`: `deposited_volumes`, `pumped_volumes`, `mass_balance`,
+  `mass_balance_table`, `mass_balance_lines`, `BALANCE_AREA_FIELD(S)`; `profileData.pumpFlow`; computed from the
+  cache, no stored field, no reprocess). 100 % = the balance closes. It is a volume balance; it equals a mass
+  balance while the density does not change between pump and belt. Per profile: the volume on the belt =
+  cross-section x belt advance (0 in a gap), the pumped volume = pump flow at deposition x the time the belt
+  took for that advance. The area measure is a parameter, so a later three-sensor area is checked by naming its
+  field. `extrusionSpeed` now builds on the new `pumpFlow` property (identical values).
+  - Three outputs: `massBalance` [%] as a fourth per-piece feature of the stepwise plot (median of the ~1 m
+    pieces, a thin line at 100 %); a table per run and speed level (`mass_balance_lines`: belt, pumped L,
+    measured L and balance per area measure, whole run, range over the speed levels); and
+    `featureComparison.plot_mass_balance` — cumulative pumped and measured volume over the deposition time and
+    their difference, one run at a time. New workbench cell: prints the table, draws the plot.
+  - Measured (pump flow 1.03 L/min in every run; seven September runs + May Exp1), median of the pieces per
+    level: VMA 0 % 100 % at 0.07 m/s, 104–110 % above; VMA 0.5 % 100 %, 103–117 %; VMA 1 % 101 %, 105–111 %;
+    May Exp1 84 / 82 / 86 / 90 / 91 / 97 / 95 % at 0.02 … 0.16 m/s. Whole runs: September 104–112 %, May Exp1
+    86 %. `areaShoelace` and `areaSimpson` agree within 0.3 %. The pump flow is "theoretically calibrated, not
+    fully trusted" (user), so the first thing to read is whether the balance is the same at every speed.
+  - Why it is not 100 % — checked on the stored points: the field is ±33.7 mm at the floor in May and
+    September, points every 0.1 mm, none missing inside the bead (the widest, 29.7 mm at May 0.02 m/s, lies
+    inside). The visible outline ends at 60–67 % of the bead height on both sides, in every run; below it the
+    area fills a straight column to the floor, so the hidden undercut counts as material (up to about 11 % too
+    much for an elliptical bead). Beside the bead a strip of floor has no points (shadow of the diverging view:
+    0.5–0.9 mm, 1.3–2.1 mm for the biggest May bead); what the view misses there is under 1 % of the area. So a
+    top-down view over-counts and cannot explain May's deficit: beads of the same size read 90 % in May
+    (0.08 m/s) and 100 % in September (0.07 m/s). May Exp1's deficit has two parts: three long gaps (7–11 s
+    each, 424 of the 958 mL missing — without them 91.5 %), and a steady deficit, largest at 0.02–0.04 m/s
+    (16 %); the pump delivering less than logged is the likely cause, the belt speed could not be tested.
+    Both campaigns rise by about 10 % from the lowest to the highest speed.
+  - Checks: `extrusionSpeed`, `drawRatio`, `sliceVolume`, all 828 per-piece numbers and the rupturing start
+    values of the eight runs unchanged; `deposited_volumes` equals `sliceVolume`. Regression check: only the
+    17 `massBalance` entries are new, baseline re-saved. Tests: `tests/test_mass_balance.py` (8); `_cut_pieces`
+    now takes its per-profile arrays as one `BeltArrays` tuple and `_piece_values` replaces `_piece_totals`.
 - **Stepwise plot: `filamentShare` — how much of the belt is covered by filament, in %**
   (`featurePlcTrends.py`: `FILAMENT_SHARE`, `PIECE_FEATURES` = the break features + it; `FEATURE_DISPLAY`,
   `SELECTOR_CATEGORIES`, `PLC_FEATURES`; computed from the cache, no stored field, no reprocess). One value per

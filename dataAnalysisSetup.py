@@ -17,12 +17,12 @@ import pyvista as pv
 
 import datasetConfig
 import profile3Dplotting
-from featureComparison import compare_features
+from featureComparison import compare_features, plot_mass_balance
 from featurePlcTrends import DEFAULT_FEATURES, plot_feature_plc_trends
 from featureProportion import PROPORTION_SUBJECTS, plot_feature_proportion
 from plcData import ALL_PLC_COLUMNS
 from profileLoading import load_profiles, read_file_attrs
-from profileProcessingAlgorithms import unlevel_profiles
+from profileProcessingAlgorithms import mass_balance_lines, unlevel_profiles
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,8 @@ PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSi
                 "segmentVolume", "segmentLength", "defectLength",
                 "breakDensity", "breakFrequency",  # per ~1 m belt piece; frequency likely temporary
                 "filamentShare",                   # % of the belt covered by filament, per ~1 m belt piece
+                "massBalance",                     # filament volume / pumped volume in %, per ~1 m belt piece
+                "massBalanceTotal",                # the same per run and speed level: all its belt added up
                 "pipePressureDifference", "drawRatio",
                 *SEGMENT_SHAPE_FEATURES)
 
@@ -200,6 +202,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 # Public workbench surface: what the dataAnalysis cells import from here (data loader + the plot entry points,
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
 __all__ = ["load", "load_runs", "iter_runs", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
+           "plot_mass_balance", "mass_balance_lines",
            "plot_feature_proportion", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES", "PROPORTION_SUBJECTS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",
            "SEGMENT_SHAPE_FEATURES", "PLC_FEATURES", "HEATMAP_FEATURES"]

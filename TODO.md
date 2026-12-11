@@ -58,6 +58,22 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       Since 2026-12-08 the rupturing start speed marks where the zone changes (dashed line + shaded interval), the
       stepwise plot has `filamentShare` (% of the belt covered by filament, per speed level), and
       `FeaturePlcPlot._breaking_share` holds the zone share per level; showing that zone share is still open.
+- [ ] **Three-sensor area: what the mass balance should show** (2026-12-10; test arguments for the later
+      computation with the two side sensors). Add the new area field to `BALANCE_AREA_FIELDS`
+      (`profileProcessingAlgorithms`) and the table shows old and new side by side; `plot_mass_balance` and
+      `deposited_volumes` take the field as `area_field`. Expectations, all on the September runs (only they
+      have three sensors): (1) the balance becomes the same at every belt speed — today it is 100 % at
+      0.07 m/s and 104–110 % above; this does not depend on how well the pump flow (1.03 L/min) is known;
+      (2) it moves towards 100 %, as far as the pump flow can be trusted; (3) the area shrinks most where the
+      top-down view hides most — its outline ends at 60–67 % of the bead height and everything below is filled
+      as a straight column (up to about 11 % too much for an elliptical bead). Not testable there: May Exp1
+      (one sensor) reads 86 %; that is not a field-of-view effect (the bead lies inside the field, nothing is
+      missing, and a top-down view can only over-count) but three long gaps (424 of 958 mL) plus a steady
+      deficit — likely the pump delivering less than logged; the belt speed could not be checked (no clean
+      speed step in May).
+- [ ] **Exp2Good2 reads far above the other runs in the mass balance** (seen 2026-12-11): 121 % at 0.16 m/s and
+      126 % at 0.19 m/s, whole run 112 %; the other September runs 104–107 %. Not looked into (thicker bead
+      there, the pump, or the levelling of that run?).
 - [ ] **Rupturing start speed: the interval is the speed step of the experiments** (2026-12-08). W/C 1.375 VMA 0 %
       has no 0.11 m/s level, so it is only known to lie between 0.10 and 0.12; VMA 0.5 % rests on Exp2Good2
       alone (1.6 m of belt at 0.11 m/s). A narrower interval needs finer steps (0.005 m/s) or a slow ramp between

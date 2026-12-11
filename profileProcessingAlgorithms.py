@@ -236,6 +236,18 @@ BELT_SPEED = "rollerbandSpeed"  # the belt speed when a cross-section was laid d
 DRAW_RATIO = "drawRatio"  # belt speed / extrusion speed (a profileData property); its levels: the belt-speed levels / it
 DRAW_RATIO_DECIMALS = 2   # drawRatio levels rounded to 0.01 — a ratio of two held values; a finer step means nothing
 
+# Mass balance: the filament volume the sensor finds on the belt against the volume the pumps delivered while the
+# nozzle laid that belt (`deposited_volumes` / `pumped_volumes`, `mass_balance`). A VOLUME balance — it equals a
+# mass balance as long as the density does not change between pump and belt. 100 % = it closes. The area measure
+# is a parameter, so another one (e.g. a three-sensor area) is checked by naming its field.
+BALANCE_AREA_FIELD = "areaShoelace"                    # area measure of the balance (`sliceVolume` is built on it)
+BALANCE_AREA_FIELDS = ("areaShoelace", "areaSimpson")  # area measures the table reports side by side
+BALANCE_MIN_LEVEL_BELT_M = 0.5   # belt (m) a speed level needs for its balance to count in the range over the
+                                 # levels — as much as the shortest stretch that gives a belt piece in the plots
+PROFILE_UNITS3_TO_M3 = 1e-15   # volume: 1 profile-unit^3 = (0.01 mm)^3 = 1e-6 mm^3 = 1e-15 m^3
+M3_TO_LITRES = 1e3             # m^3 -> L
+PERCENT = 100.0                # share (0-1) -> %
+
 
 def profile_times(profiles: list[profileData]) -> np.ndarray:
     """Per-profile time (s) for inter-profile intervals: the sensor clock (`sensorTime`, monotonic and
@@ -456,6 +468,126 @@ def _ratio_levels(belt_levels: np.ndarray, extrusion: np.ndarray) -> np.ndarray:
     ok = np.isfinite(belt_levels) & np.isfinite(extrusion) & (extrusion > 0.0)
     ratio[ok] = np.round(belt_levels[ok] / extrusion[ok], DRAW_RATIO_DECIMALS)
     return ratio
+
+
+def deposited_volumes(profiles: list[profileData], area_field: str = BALANCE_AREA_FIELD) -> np.ndarray:
+    """Per profile, the filament volume it stands for on the belt (m^3): its cross-section x the belt advance
+    to it (`profile_advance_distances`). 0 where the profile is no filament (`_segment_mask`) or has no area —
+    a gap holds no material. `area_field` names the area measure (a `profileData` area in profile-unit^2); with
+    the default it is the stored `sliceVolume`."""
+    area = _field_values(profiles, area_field)
+    filament = _segment_mask(profiles) & np.isfinite(area)
+    return np.where(filament, area, 0.0) * profile_advance_distances(profiles) * PROFILE_UNITS3_TO_M3
+
+
+def pumped_volumes(profiles: list[profileData]) -> np.ndarray:
+    """Per profile, the volume the pumps delivered while the nozzle laid the belt this profile stands for (m^3):
+    the pump flow at deposition (`profileData.pumpFlow`, m^3/s) x the time the belt took for that advance — the
+    advance (`profile_advance_distances`) / the belt speed at deposition (`rollerbandSpeed`). The belt between
+    two cross-sections is as long at the nozzle as under the sensor, so the scan-time spacing serves. NaN where
+    the flow or the speed is unknown or the belt stood."""
+    flow = _field_values(profiles, "pumpFlow")
+    speed = _field_values(profiles, BELT_SPEED)
+    advance_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
+    pumped = np.full(len(profiles), np.nan)
+    known = np.isfinite(flow) & np.isfinite(speed) & (speed > 0.0)
+    pumped[known] = flow[known] * advance_m[known] / speed[known]
+    return pumped
+
+
+def mass_balance(deposited: np.ndarray, pumped: np.ndarray, idx: "np.ndarray | None" = None) -> float:
+    """The mass balance (%) over the profiles `idx` (all when None): deposited volume / pumped volume x 100
+    (`deposited_volumes`, `pumped_volumes`). NaN when a pumped volume in them is unknown or nothing was pumped."""
+    if idx is not None:
+        deposited, pumped = deposited[idx], pumped[idx]
+    total = float(np.sum(pumped))  # NaN if any is unknown
+    if not np.isfinite(total) or total <= 0.0:
+        return float("nan")
+    return PERCENT * float(np.sum(deposited)) / total
+
+
+def run_level_profiles(level: np.ndarray, counted: np.ndarray, capture: np.ndarray
+                       ) -> list[tuple[int, float, np.ndarray]]:
+    """Every run's profiles on every level, as (run number, level, profile indices): for each run of `capture`
+    (`capture_ids`) and each value of `level` (per profile; NaN = on no level) among its `counted` profiles, runs
+    and levels in rising order. The belt a per-run, per-level total is formed over (the mass-balance table and
+    the stepwise plot's `massBalanceTotal`)."""
+    found: list[tuple[int, float, np.ndarray]] = []
+    for run in np.unique(capture):
+        inside = counted & (capture == run) & np.isfinite(level)
+        for value in np.unique(level[inside]):
+            found.append((int(run), float(value), np.flatnonzero(inside & (level == value))))
+    return found
+
+
+def mass_balance_table(profiles: list[profileData], area_fields: tuple[str, ...] = BALANCE_AREA_FIELDS
+                       ) -> list[dict]:
+    """The mass balance per run and belt-speed level, as rows — the numbers behind `mass_balance_lines`.
+
+    For every run in the list (`capture_ids`), over its printing profiles between its first and last filament
+    (`printing_mask`, `filament_span`) that lie on a held belt speed (`channel_levels`): one row per speed level
+    and one for the whole run (`level` None, the sum of its level rows). Each row holds `run` (its key, "" when
+    untagged), `level` (m/s), `belt_m`, `pumped_l` (litres), and per area measure of `area_fields` the measured
+    volume `measured_l[field]` and the balance `balance[field]` (%). The whole-run row also holds
+    `level_range[field]`: the lowest and highest balance among the run's levels with at least
+    `BALANCE_MIN_LEVEL_BELT_M` of belt — how flat the balance is over the belt speed, which does not depend on
+    how well the pump flow is known.
+    """
+    capture = capture_ids(profiles)
+    seg = _segment_mask(profiles)
+    printing = printing_mask(profiles)
+    counted = printing & filament_span(seg, printing, capture)
+    level = channel_levels(profiles, BELT_SPEED)
+    advance_m = profile_advance_distances(profiles) * PROFILE_UNITS_TO_MM / 1000.0
+    pumped = pumped_volumes(profiles)
+    deposited = {field: deposited_volumes(profiles, field) for field in area_fields}
+
+    def row(run: str, value: "float | None", idx: np.ndarray) -> dict:
+        return {"run": run, "level": value, "belt_m": float(advance_m[idx].sum()),
+                "pumped_l": float(np.sum(pumped[idx])) * M3_TO_LITRES,
+                "measured_l": {f: float(deposited[f][idx].sum()) * M3_TO_LITRES for f in area_fields},
+                "balance": {f: mass_balance(deposited[f], pumped, idx) for f in area_fields}}
+
+    stretches: dict[int, list[tuple[float, np.ndarray]]] = {}   # run number -> its (level, profile indices)
+    for run, value, idx in run_level_profiles(level, counted, capture):
+        stretches.setdefault(run, []).append((value, idx))
+    rows: list[dict] = []
+    for on_levels in stretches.values():
+        key = profiles[int(on_levels[0][1][0])].experiment or ""
+        levels = [row(key, value, idx) for value, idx in on_levels]
+        whole = row(key, None, np.sort(np.concatenate([idx for _, idx in on_levels])))
+        whole["level_range"] = {}
+        for f in area_fields:
+            values = [r["balance"][f] for r in levels
+                      if np.isfinite(r["balance"][f]) and r["belt_m"] >= BALANCE_MIN_LEVEL_BELT_M]
+            whole["level_range"][f] = (min(values), max(values)) if values else (float("nan"), float("nan"))
+        rows.extend([*levels, whole])
+    return rows
+
+
+def mass_balance_lines(profiles: list[profileData], area_fields: tuple[str, ...] = BALANCE_AREA_FIELDS
+                       ) -> list[str]:
+    """`mass_balance_table` as text lines to print: per run a header, one line per belt-speed level (belt
+    length, pumped litres, and per area measure the measured litres and the balance in %), the whole run, and
+    the range of the level balances."""
+    lines: list[str] = []
+    head = f"{'speed m/s':>10s} {'belt m':>7s} {'pumped L':>9s}" + "".join(
+        f" | {field + ' L':>16s} {'balance %':>9s}" for field in area_fields)
+    new_run = True  # the next row starts a run: write its header first
+    for r in mass_balance_table(profiles, area_fields):
+        if new_run:
+            lines += [f"Mass balance {r['run'] or '(untagged run)'}: measured filament volume / pumped volume",
+                      head]
+        new_run = r["level"] is None  # the whole-run row closes a run
+        name = "whole run" if r["level"] is None else f"{r['level']:g}"
+        lines.append(f" {name:>9s} {r['belt_m']:7.2f} {r['pumped_l']:9.3f}" + "".join(
+            f" | {r['measured_l'][f]:16.3f} {r['balance'][f]:9.1f}" for f in area_fields))
+        if r["level"] is None:
+            spread = "; ".join(f"{f} {r['level_range'][f][0]:.1f} - {r['level_range'][f][1]:.1f} %"
+                               for f in area_fields)
+            lines += [f"   balance over the speed levels with >= {BALANCE_MIN_LEVEL_BELT_M:g} m of belt: {spread}",
+                      ""]
+    return lines
 
 
 def profile_advance_distances(profiles: list[profileData]) -> np.ndarray:

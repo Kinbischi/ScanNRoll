@@ -29,7 +29,7 @@ per-segment volume, and segment/defect lengths. (Units: 1 unit ≈ 0.01 mm.)
    feature selector and colour-scale modes (linear / log / clip / rank). Additional 2D matplotlib views
    compare features — over **time**, and against a **PLC machine input** (a stepwise cell with box/violin
    per level for setpoint channels like rollerband speed — including how often the filament breaks per
-   metre of belt, how much of the belt is covered by filament, and the speed from which on it ruptures regularly — and a continuous cell with a density cloud +
+   metre of belt, how much of the belt is covered by filament, the mass balance against the pump flow, and the speed from which on it ruptures regularly — and a continuous cell with a density cloud +
    trend + Spearman r for analogue channels like pressures/torque) to spot correlations.
 4. **Compare runs** — several experiment runs (e.g. different materials) can be loaded together: the
    heat-map shows one run at a time with a run switch, and the 2D views compare the runs by **material**

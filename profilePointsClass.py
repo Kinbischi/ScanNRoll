@@ -111,20 +111,24 @@ class profileData:
         return self.pressurePipeStart - self.pressurePipeEnd
 
     @property
-    def extrusionSpeed(self) -> Optional[float]:
-        """Speed at which the material leaves the nozzle (m/s): total volumetric pump flow / nozzle cross-section.
-
-        total flow = mortarPumpFlow (L/min) + viscoPump1_VMAflow + viscoPump2_AcceleratorFlow (both
-        mL/min), each converted to m^3/s (`FLOW_TO_M3_PER_S`), divided by the round-nozzle area
-        (`NOZZLE_AREA_M2`, 2 cm diameter). The result is in m/s, so it is directly comparable to
-        `rollerbandSpeed`. Derived from the joined PLC channels, not a stored field, so it needs no cache
+    def pumpFlow(self) -> Optional[float]:
+        """Total volumetric flow of the pumps when this cross-section was deposited (m^3/s): mortarPumpFlow
+        (L/min) + viscoPump1_VMAflow + viscoPump2_AcceleratorFlow (both mL/min), each converted to m^3/s
+        (`FLOW_TO_M3_PER_S`). Derived from the joined PLC channels, not a stored field, so it needs no cache
         slot and no reprocess. None if all three flow channels are missing (a pump reading 0 counts as 0)."""
         names = ("mortarPumpFlow", "viscoPump1_VMAflow", "viscoPump2_AcceleratorFlow")
         vals = [getattr(self, n) for n in names]
         if all(v is None for v in vals):
             return None
-        total = sum(FLOW_TO_M3_PER_S[n] * (v or 0.0) for n, v in zip(names, vals))  # m^3/s
-        return total / NOZZLE_AREA_M2                                               # m/s
+        return sum(FLOW_TO_M3_PER_S[n] * (v or 0.0) for n, v in zip(names, vals))  # m^3/s
+
+    @property
+    def extrusionSpeed(self) -> Optional[float]:
+        """Speed at which the material leaves the nozzle (m/s): total volumetric pump flow (`pumpFlow`) /
+        nozzle cross-section (`NOZZLE_AREA_M2`, round, 2 cm diameter). The result is in m/s, so it is directly
+        comparable to `rollerbandSpeed`. Derived, not a stored field. None where `pumpFlow` is None."""
+        total = self.pumpFlow
+        return None if total is None else total / NOZZLE_AREA_M2
 
     @property
     def drawRatio(self) -> Optional[float]:

@@ -15,6 +15,9 @@ When the list holds several runs (`dataAnalysisSetup.load_runs`), ONE run is sho
 radio switches between them: a time series cannot be pooled, because every run has its own speed schedule.
 The time axis restarts at each run's first profile; the 0-1 scale of each feature is fixed over all the
 runs loaded, so the normalised curves of different runs are comparable.
+
+`plot_mass_balance` is a second, fixed time plot: the volume the pumps delivered and the filament volume the
+sensor found, both added up over the deposition time of one run (`MassBalancePlot`), and their difference.
 """
 import logging
 
@@ -26,10 +29,14 @@ from matplotlib.widgets import CheckButtons, RadioButtons, Slider
 from compareGroups import compare_groups
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profilePointsClass import profileData
+from profileProcessingAlgorithms import (  # the mass balance: volumes per profile, printing profiles, speed levels
+    BALANCE_AREA_FIELD, BELT_SPEED, M3_TO_LITRES, channel_levels, deposited_volumes, printing_mask, pumped_volumes,
+)
 
 logger = logging.getLogger(__name__)
 
 _SECONDS_PER = {"s": 1.0, "min": 60.0}  # time_unit -> seconds per unit
+_LITRES_TO_ML = 1e3                     # L -> mL (the surplus panel of the mass-balance plot)
 
 
 def _feature_values(profiles: list[profileData], feature: str) -> np.ndarray:
@@ -440,3 +447,114 @@ def compare_features(profiles: list[profileData], features: tuple[str, ...],
     if show:
         plt.show()
     return fc.fig
+
+
+class MassBalancePlot:
+    """Mass balance of one run over time: the volume the pumps delivered and the filament volume the sensor
+    found, each added up over the deposition time, and below them their difference.
+
+    Top panel: the two cumulative volumes (L). Bottom panel, same time axis: measured minus pumped (mL) with a
+    zero line — a constant surplus is a steady slope, a change of slope a change of the balance. Thin vertical
+    lines mark where the belt speed changes, with the new speed written at the top. Counted are the printing
+    profiles (`printing_mask`: belt moving at the scan, pump on at the deposition) from the run's first one on,
+    so the start of the print shows as well. A list holding several runs shows one at a time ("run" radio).
+    """
+
+    def __init__(self, profiles: list[profileData], time_unit: str = "min",
+                 area_field: str = BALANCE_AREA_FIELD) -> None:
+        if time_unit not in _SECONDS_PER:
+            raise ValueError(f"time_unit must be one of {list(_SECONDS_PER)}, got {time_unit!r}")
+        self._time_unit = time_unit
+        self._area_field = area_field
+        deposition = np.array([np.nan if p.depositionTime is None else float(p.depositionTime) for p in profiles])
+        pumped = pumped_volumes(profiles)
+        measured = deposited_volumes(profiles, area_field)
+        level = channel_levels(profiles, BELT_SPEED)
+        counted = printing_mask(profiles) & np.isfinite(pumped) & np.isfinite(deposition)
+        # per run: time from its first counted profile, the two cumulative volumes (L), where the speed changes
+        self._curves: list[dict] = []
+        for run in compare_groups(profiles, "run"):
+            idx = np.flatnonzero(run.mask & counted)
+            if idx.size == 0:
+                continue
+            idx = idx[np.argsort(deposition[idx], kind="stable")]
+            time = (deposition[idx] - deposition[idx[0]]) / _SECONDS_PER[time_unit]
+            held = np.flatnonzero(np.isfinite(level[idx]))            # profiles on a held belt speed
+            speeds = level[idx][held]
+            first = np.flatnonzero(np.append(True, speeds[1:] != speeds[:-1]))  # first profile of every stretch
+            self._curves.append({
+                "label": run.label, "material": profiles[int(idx[0])].material or "", "time": time,
+                "pumped": np.cumsum(pumped[idx]) * M3_TO_LITRES,
+                "measured": np.cumsum(measured[idx]) * M3_TO_LITRES,
+                "steps": [(float(time[held[k]]), float(speeds[k])) for k in first]})
+        if not self._curves:
+            raise ValueError("no printing profiles with a pump flow, a belt speed and a deposition time")
+
+        self.fig = plt.figure(figsize=(14, 8))
+        self.ax = self.fig.add_axes((0.17, 0.44, 0.80, 0.48))
+        self.diff_ax = self.fig.add_axes((0.17, 0.09, 0.80, 0.27), sharex=self.ax)
+        self._run_radio = None
+        if len(self._curves) > 1:
+            run_ax = self.fig.add_axes((0.01, 0.60, 0.115, min(0.32, 0.04 + 0.03 * len(self._curves))),
+                                       frame_on=True)
+            run_ax.set_title("run", fontsize=10)
+            self._run_radio = RadioButtons(run_ax, [curve["label"] for curve in self._curves], active=0)
+            for text in self._run_radio.labels:
+                text.set_fontsize(8)
+            self._run_radio.on_clicked(self._on_run)
+        self._draw(0)
+        logger.info("Mass balance over time: %d run(s), area measure %s", len(self._curves), area_field)
+
+    def _on_run(self, label: str) -> None:
+        """Run radio: show another run."""
+        self._draw([curve["label"] for curve in self._curves].index(label))
+        self.fig.canvas.draw_idle()
+
+    def _draw(self, index: int) -> None:
+        """Draw run `index`: the two cumulative volumes, their difference, the speed changes."""
+        curve = self._curves[index]
+        time, pumped, measured = curve["time"], curve["pumped"], curve["measured"]
+        self.ax.clear()
+        self.diff_ax.clear()
+        self.ax.plot(time, pumped, color="0.25", lw=1.8, label="pumped")
+        self.ax.plot(time, measured, color="tab:blue", lw=1.8, label=f"measured ({self._area_field})")
+        self.diff_ax.plot(time, (measured - pumped) * _LITRES_TO_ML, color="tab:blue", lw=1.5)
+        self.diff_ax.axhline(0.0, color="0.45", linewidth=0.8)
+        label_y = self.ax.get_xaxis_transform()  # x in data coordinates, y in axes fraction
+        for moment, speed in curve["steps"]:
+            for axes in (self.ax, self.diff_ax):
+                axes.axvline(moment, color="0.6", linewidth=0.7, linestyle=":")
+            self.ax.text(moment, 0.99, f" {speed:g}", transform=label_y, ha="left", va="top", fontsize=8,
+                         color="0.35")
+        material = f"  ({curve['material']})" if curve["material"] else ""
+        self.ax.set_title(f"Mass balance {curve['label']}{material} — belt speed in m/s at the dotted lines",
+                          fontsize=12)
+        self.ax.set_ylabel("cumulative volume [L]", fontsize=12)
+        self.ax.legend(loc="center left", fontsize=10)
+        self.ax.grid(True, alpha=0.3)
+        self.ax.tick_params(labelbottom=False)
+        self.diff_ax.set_ylabel("measured - pumped [mL]", fontsize=12)
+        self.diff_ax.set_xlabel(f"time since the first deposition [{self._time_unit}]", fontsize=12)
+        self.diff_ax.grid(True, alpha=0.3)
+        self.ax.set_xlim(0.0, float(time[-1]) if time[-1] > 0 else 1.0)
+
+
+def plot_mass_balance(profiles: list[profileData], time_unit: str = "min",
+                      area_field: str = BALANCE_AREA_FIELD, show: bool = True) -> plt.Figure:
+    """Plot the mass balance of a run over time (`MassBalancePlot`): the cumulative pumped volume and the
+    cumulative filament volume the sensor found, and their difference.
+
+    Args:
+        profiles: processed profiles of one or several runs (several: one shown at a time, "run" radio).
+        time_unit: "min" or "s" for the x-axis.
+        area_field: the area measure the filament volume is built on (a `profileData` area field).
+        show: call `plt.show()` before returning (set False for headless use).
+
+    Returns the Figure. The numbers per run and belt-speed level are `profileProcessingAlgorithms
+    .mass_balance_lines`. The run radio needs a GUI backend.
+    """
+    balance = MassBalancePlot(profiles, time_unit=time_unit, area_field=area_field)
+    balance.fig._mass_balance = balance  # keep the instance (and its widgets) alive
+    if show:
+        plt.show()
+    return balance.fig

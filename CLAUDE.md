@@ -53,6 +53,12 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
 - **Filament share** = how much of the belt is covered by filament, in %: `filamentShare`, on the same belt
   pieces as the break density. It keeps falling as the belt gets faster; the break density does not (above the
   rupturing start more speed makes longer gaps, not more breaks).
+- **Mass balance** = the filament volume the sensor finds on the belt / the volume the pumps delivered while
+  the nozzle laid it, in % (100 = it closes; a volume balance): `massBalance` per belt piece and
+  `massBalanceTotal` per run and speed level (all its belt added up) in the stepwise plot, a table per run and
+  speed level, and a cumulative plot over time (`mass_balance`, `mass_balance_lines`,
+  `plot_mass_balance`). The area measure is a parameter. The top-down sensor over-counts (the undercut hidden
+  below the bead's widest point counts as material); the pump flow is only roughly known.
 - **Rupturing start speed** = the belt speed (or draw ratio) from which on the filament ruptures regularly;
   occasional ruptures happen below it too. Where the share of a speed level's belt in a breaking zone reaches
   50 %, between the highest level still below that and the next level above (`rupturing_start_speed`). The levels

@@ -72,6 +72,15 @@ plot_feature_proportion(processed, x_terms=(("segmentCriticalArea", 2.0),),
                         y_terms=(("rollerbandSpeed", 1.0), ("segmentCriticalWidth", 1.0)))
 
 
+# %% Mass balance — pumped vs measured filament volume over time, one run at a time; prints the table per run and speed level   (needs a GUI backend)
+# 100 % = the sensor finds exactly the volume the pumps delivered. The pump flow is only roughly known, so look
+# first at whether the balance stays the same over the belt speeds (last line of each run's table).
+from dataAnalysisSetup import load_runs, mass_balance_lines, plot_mass_balance
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "run" radio
+print("\n".join(mass_balance_lines(processed)))
+plot_mass_balance(processed, time_unit="min")
+
+
 # %% [TUNING — safe to delete] dial the floor/filament split live (shallow copies; pipeline untouched)
 import copy as _copy
 
