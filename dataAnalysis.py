@@ -1,33 +1,12 @@
-# %% 3D preprocessing (togglable) — raw/processed clouds, floor baselines + z=0, floor/filament, segment phases (body/rupture), width markers; a left-edge checkbox toggles each layer
-# Setup lives in dataAnalysisSetup.py, so any cell can be clicked and run first in a fresh kernel; load() caches.
-from dataAnalysisSetup import PROFILE_STEP, POINT_STEP, VOXEL_SIZE, load, profile3Dplotting
+# %% 3D preprocessing (togglable) — raw cloud, floor baselines + z=0, floor/filament, segment phases (body/rupture), width markers; a left-edge checkbox toggles each layer
+# Setup lives in dataAnalysisSetup.py, so any cell can be clicked and run first in a fresh kernel.
+# Several runs (datasetConfig.ACTIVE_RUNS): all prebuilt, ONE shown at a time — switch with the "run" buttons (bottom right).
+# To fit in memory every run is then thinned to every PREPROCESSING_RUNS_STEP-th profile (a kept profile keeps all its
+# points); one run alone (ACTIVE_RUNS empty) is drawn in full. Floor + filament together are the processed cloud.
+from dataAnalysisSetup import PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs_with_raw, profile3Dplotting
 PATH_LAYOUT = "snake"  # print-path layout: "snake" (rows joined by U-turns) or "linear" (one straight strip); edit + re-run
-raw, processed = load()
-pl = profile3Dplotting.plottingClass(processed, voxel_size=VOXEL_SIZE, path=PATH_LAYOUT)
-# the filament in three parts by segment phase (segmentSection; only shape-analysed segments have one), so each phase
-# layer below can recolour its own stretch: while shown, it replaces that green part (overlapping copies would flicker)
-filament_parts = {s: pl.plot(processed, "profile", "green", category="profile", section=s,
-                             profile_step=PROFILE_STEP, point_step=POINT_STEP)
-                  for s in ("unclassified", "body", "rupture")}
-pl.add_layer_toggles([  # (label, actor(s), label colour, shown at start[, actor(s) it replaces while shown]) — floor + filament on by default
-    ("raw",         pl.plot(raw, "profile", "grey", profile_step=PROFILE_STEP, point_step=POINT_STEP),       "grey",        False),
-    ("processed",   pl.plot(processed, "profile", "green", profile_step=PROFILE_STEP, point_step=POINT_STEP), "green",       False),
-    ("baseline",    pl.plot(processed, "baseline", "red"),                                                    "red",         False),
-    ("z=0 ref",     pl.plot(processed, "zeroBaseline", "yellow"),                                             "yellow",      False),
-    ("floor",       pl.plot(processed, "profile", "saddlebrown", category="floor",
-                            profile_step=PROFILE_STEP, point_step=POINT_STEP),                                "saddlebrown", True),
-    ("filament",    list(filament_parts.values()),                                                            "green",       True),
-    # segment phases: shown with "filament" on, the rest (start ramp, shoulder, unanalysed segments) stays green;
-    # untick "filament" for the phases alone
-    ("body",        pl.plot(processed, "profile", "royalblue", category="profile", section="body",
-                            profile_step=PROFILE_STEP, point_step=POINT_STEP),                                "royalblue",   False,
-                    filament_parts["body"]),
-    ("rupture",     pl.plot(processed, "profile", "crimson", category="profile", section="rupture",
-                            profile_step=PROFILE_STEP, point_step=POINT_STEP),                                "crimson",     False,
-                    filament_parts["rupture"]),
-    ("width flank", pl.plot(processed, "widthFlankPoints", "red", size=15, spheres=True),                     "red",         False),
-    ("width outer", pl.plot(processed, "widthOuterPoints", "blue", size=15, spheres=True),                    "blue",        False),
-])
+pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE, path=PATH_LAYOUT)
+pl.plot_preprocessing(runs=iter_runs_with_raw(), profile_step=PROFILE_STEP, point_step=POINT_STEP)
 pl.show()
 
 

@@ -71,6 +71,16 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       missing, and a top-down view can only over-count) but three long gaps (424 of 958 mL) plus a steady
       deficit — likely the pump delivering less than logged; the belt speed could not be checked (no clean
       speed step in May).
+- [ ] **Why May Exp1's mass balance does not close (86 %)** — open; investigated 2026-12-11. NOT the floor
+      reference: the floor right beside the bead lies 0.05–0.25 mm below z = 0 in May and September alike, and
+      measuring the area from that floor changes it by +0–1 % (May) and +0.4–1.7 % (September); the floor is
+      bowed the same way in both (0.5 mm higher at x = ±30 mm than in the middle); the levelling values are
+      ordinary (May -0.36°, 8.57 mm; September -0.29 … -0.79°, 9.17–9.43 mm). Lead: the pump. The pipe-start
+      pressure is pinned at its top reading (16.000) for the whole May print, against 3.0–5.4 in September
+      (pipe end 0.80–1.06 against 0.32–0.63); a screw pump delivers less against a higher pressure, so the real
+      flow was probably below the logged 1.03 L/min. Over the run the balance rises from 83 % in the first
+      90 s to 90–98 % later (leaving out the three long gaps), while the pipe-end and print-head pressures rise
+      by about 30 %. To settle it: collect and weigh the pump output for that mix at this setting.
 - [ ] **Exp2Good2 reads far above the other runs in the mass balance** (seen 2026-12-11): 121 % at 0.16 m/s and
       126 % at 0.19 m/s, whole run 112 %; the other September runs 104–107 %. Not looked into (thicker bead
       there, the pump, or the levelling of that run?).

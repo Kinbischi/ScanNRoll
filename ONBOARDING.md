@@ -93,6 +93,8 @@ and needs several GB of free RAM — close the browser for long jobs and process
 `# %%` has a **Run Cell** link above it (runs in VS Code's interactive window). Any cell can be run first.
 3D views open as PyVista windows, 2D plots as separate interactive windows (radio buttons / checkboxes).
 Loading several runs into the 3D heat map takes RAM (seven runs ≈ 3 GB) — 16 GB or more is recommended.
+The 3D preprocessing cell shows the same runs (switch with the "run" buttons); with several runs it draws
+every 4th profile of each to fit in memory (`PREPROCESSING_RUNS_STEP` in `dataAnalysisSetup.py`).
 
 ---
 

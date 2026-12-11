@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -285,6 +285,15 @@ class _HeatmapRun:
     ticks: dict = field(default_factory=dict)     # discrete feature -> {value: label} for the colour bar (`_discrete_ticks`)
 
 
+@dataclass
+class _PreprocessingRun:
+    """One run of the preprocessing view (`plottingClass.plot_preprocessing`): its name for the run buttons and
+    the title, and the box enclosing its layers."""
+    label: str      # run key ("" for an untagged list)
+    material: str   # material label, shown in the title next to the run
+    bounds: tuple   # (xmin, xmax, ymin, ymax, zmin, zmax) of its actors
+
+
 class plottingClass:
     def __init__(self, profiles: "list[profileData] | None" = None, voxel_size: float | None = None,
                  path: str = "snake"):
@@ -445,7 +454,8 @@ class plottingClass:
             return self.plotter.add_mesh(lines, color = colour, line_width=5)
         return None
 
-    def add_layer_toggles(self, layers: "list[tuple]", size: int = 26, gap: int = 10) -> None:
+    def add_layer_toggles(self, layers: "list[tuple]", size: int = 26, gap: int = 10,
+                          other_runs: "tuple[list[tuple], ...] | list[list[tuple]]" = ()) -> None:
         """Add a left-edge checkbox per named layer to show/hide it live (independent multi-select).
 
         `layers`: list of `(label, actors, colour, initial_on)` or `(label, actors, colour, initial_on, covers)` —
@@ -456,36 +466,130 @@ class plottingClass:
         hidden while this layer is shown, since two coincident clouds z-fight (flicker as the camera moves).
         Bottom-anchored on the left edge (below the camera-orientation gizmo). Needs a live interactor
         (interactive window only).
+
+        `other_runs`: the same layers of further runs — one list per run, in the same order as `layers` (labels,
+        colours and `initial_on` are taken from `layers`). Their actors are prebuilt but hidden: the checkboxes
+        act on ONE run at a time, `layers` at first; `_show_layer_run` switches to another.
         """
         x, n = 12, len(layers)
         self._toggle_buttons = []  # keep the widget refs alive for the lifetime of the plotter
-        self._layers = []          # per layer {"actors", "covers", "on"}; read by _apply_layer_visibility
-        for j, (label, actors, colour, on, *covers) in enumerate(layers):
-            layer = {"actors": _actor_list(actors), "covers": _actor_list(covers[0] if covers else None), "on": on}
-            self._layers.append(layer)
+        self._layer_on = [bool(on) for _, _, _, on, *_ in layers]   # per layer: its checkbox state (all runs)
+        # per run, per layer: {"actors", "covers"}; read by _apply_layer_visibility
+        self._layer_sets = [[{"actors": _actor_list(actors), "covers": _actor_list(covers[0] if covers else None)}
+                             for _, actors, _, _, *covers in run_layers] for run_layers in (layers, *other_runs)]
+        self._layer_run = 0        # the run whose layers are shown
+        for j, (label, _, colour, on, *_) in enumerate(layers):
             y = 12 + (n - 1 - j) * (size + gap)  # first layer highest
             widget = self.plotter.add_checkbox_button_widget(
-                self._make_toggle_callback(layer), value=on,
+                self._make_toggle_callback(j), value=on,
                 position=(x, y), size=size, color_on="green", color_off="grey")
             self._toggle_buttons.append(widget)
             # shadow keeps a pale label (yellow / grey) legible against a light background
             self.plotter.add_text(label, position=(x + size + 6, y + 4), font_size=12, color=colour, shadow=True)
         self._apply_layer_visibility()
 
-    def _make_toggle_callback(self, layer: dict):
+    def _make_toggle_callback(self, index: int):
         """Click handler for one layer checkbox: show/hide that layer (and un-hide what it covered)."""
         def callback(state: bool) -> None:
-            layer["on"] = state
+            self._layer_on[index] = state
             self._apply_layer_visibility()
             self.plotter.render()
         return callback
 
     def _apply_layer_visibility(self) -> None:
-        """Show each layer's actors iff the layer is on and no shown layer covers them."""
-        covered = {id(a) for layer in self._layers if layer["on"] for a in layer["covers"]}
-        for layer in self._layers:
-            for a in layer["actors"]:
-                a.SetVisibility(layer["on"] and id(a) not in covered)
+        """Show each layer's actors iff they belong to the run shown, the layer is on and no shown layer covers
+        them."""
+        for run, layers in enumerate(self._layer_sets):
+            shown = run == self._layer_run
+            covered = {id(a) for layer, on in zip(layers, self._layer_on) if on for a in layer["covers"]}
+            for layer, on in zip(layers, self._layer_on):
+                for a in layer["actors"]:
+                    a.SetVisibility(shown and on and id(a) not in covered)
+
+    def _show_layer_run(self, index: int) -> None:
+        """Show another prebuilt run's layers in place of the current one, keeping the layer checkboxes and the
+        camera. Only visibility changes — nothing is rebuilt."""
+        if index == self._layer_run or not 0 <= index < len(self._layer_sets):
+            return
+        self._layer_run = index
+        self._run_index, self._run = index, self._runs[index]
+        self._apply_layer_visibility()
+        self._set_run_label()
+        self.plotter.render()
+
+    def plot_preprocessing(self, runs: "Iterable[tuple[list[profileData], list[profileData]]]",
+                           profile_step: int = 1, point_step: int = 1) -> None:
+        """The preprocessing view: what the processing did to each profile, as layers a left-edge checkbox shows
+        or hides — the raw cloud (before levelling), each profile's floor baseline and the z = 0 reference, the
+        floor and the filament points (after levelling; together they are the processed cloud), the segment
+        phases body / rupture over the filament, and the two width markers.
+
+        `runs` yields one (raw, processed) pair of profile lists per run — `raw` the same profiles before the
+        levelling (`profileProcessingAlgorithms.unlevel_profiles`), index-aligned with `processed`. Only one
+        run's points need to be in memory at once: each run is turned into its layers and then released. With
+        several runs every run is prebuilt and ONE is shown at a time; "run" buttons (bottom right) switch
+        between them at once, keeping the layer checkboxes and the camera. Each run is laid out from the origin.
+        The layers of several runs take a lot of memory, so the caller thins the runs (every n-th profile; see
+        `dataAnalysisSetup.iter_runs_with_raw`). `profile_step` / `point_step` subsample the clouds as in `plot`.
+        Interactive-window only (buttons need a live VTK interactor).
+        """
+        layer_sets: list[list[tuple]] = []
+        self._runs = []
+        for raw, processed in runs:  # one run at a time: its points are only needed while its layers are built
+            if not processed:
+                continue
+            self.pathPoints, self.rotation_matrices = _path_and_rotations(processed, self._straight_length)
+            layers = self._preprocessing_layers(raw, processed, profile_step, point_step)
+            actors = [a for _, drawn, *_ in layers for a in _actor_list(drawn)]
+            if not actors:  # a run without a single point to draw is left out
+                continue
+            layer_sets.append(layers)
+            self._runs.append(_PreprocessingRun(label=processed[0].experiment or "",
+                                                material=processed[0].material or "",
+                                                bounds=_union_bounds([a.GetBounds() for a in actors])))
+        if not layer_sets:
+            return  # nothing to draw
+        self._run_index, self._run = 0, self._runs[0]
+        self.add_layer_toggles(layer_sets[0], other_runs=layer_sets[1:])
+        if len(self._runs) > 1:  # frame the largest run, so no run is cut off when the runs are switched
+            self.plotter.camera_position = self.plotter.get_default_cam_pos()  # the view a first render would pick
+            self.plotter.reset_camera(bounds=_union_bounds([run.bounds for run in self._runs]))
+            self._add_run_selector(base_y=12, on_select=self._show_layer_run)
+            if self.plotter.iren is not None:  # keep the run buttons pinned to the right edge on resize
+                self.plotter.iren.add_observer("ConfigureEvent", self._on_preprocessing_resize)
+        self._set_run_label()
+
+    def _preprocessing_layers(self, raw: list[profileData], processed: list[profileData],
+                              profile_step: int, point_step: int) -> list[tuple]:
+        """One run's preprocessing layers as `add_layer_toggles` takes them — (label, actor(s), label colour,
+        shown at start[, actor(s) it replaces while shown]) — drawn on the current print path. Floor + filament
+        are on at the start."""
+        step = {"profile_step": profile_step, "point_step": point_step}
+        # the filament in three parts by segment phase (segmentSection; only shape-analysed segments have one), so
+        # each phase layer can recolour its own stretch: while shown, it replaces that green part (overlapping
+        # copies would flicker)
+        parts = {section: self.plot(processed, "profile", "green", category="profile", section=section, **step)
+                 for section in ("unclassified", "body", "rupture")}
+        return [
+            ("raw", self.plot(raw, "profile", "grey", **step), "grey", False),
+            ("baseline", self.plot(processed, "baseline", "red"), "red", False),
+            ("z=0 ref", self.plot(processed, "zeroBaseline", "yellow"), "yellow", False),
+            ("floor", self.plot(processed, "profile", "saddlebrown", category="floor", **step), "saddlebrown", True),
+            ("filament", list(parts.values()), "green", True),
+            # segment phases: shown with "filament" on, the rest (start ramp, shoulder, unanalysed segments) stays
+            # green; untick "filament" for the phases alone
+            ("body", self.plot(processed, "profile", "royalblue", category="profile", section="body", **step),
+             "royalblue", False, parts["body"]),
+            ("rupture", self.plot(processed, "profile", "crimson", category="profile", section="rupture", **step),
+             "crimson", False, parts["rupture"]),
+            ("width flank", self.plot(processed, "widthFlankPoints", "red", size=15, spheres=True), "red", False),
+            ("width outer", self.plot(processed, "widthOuterPoints", "blue", size=15, spheres=True), "blue", False),
+        ]
+
+    def _on_preprocessing_resize(self, *args) -> None:
+        """ConfigureEvent handler of the preprocessing view: keep the run buttons at the right window edge."""
+        self._reposition_run_selector()
+        self.plotter.render()
 
     def plot_feature_heatmap(self, profiles: "list[profileData] | None" = None,
                              features: tuple[str, ...] = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace"),
@@ -1056,15 +1160,20 @@ class plottingClass:
         if self.plotter.iren is not None:  # keep it pinned to the corner on resize (needs an interactor)
             self.plotter.iren.add_observer("ConfigureEvent", self._on_window_resize)
 
-    def _add_run_selector(self, size: int = 26, gap: int = 8) -> None:
-        """Add a radio group of run buttons at the bottom right, above the scale buttons — one per prebuilt
-        run, labelled with its run key, the first run highest. Nothing is added for a single run. Clicking
-        one shows that run at once (`_set_run`). Tracks the right window edge on resize, like the scale group."""
+    def _add_run_selector(self, size: int = 26, gap: int = 8, base_y: "int | None" = None,
+                          on_select: "Callable[[int], None] | None" = None) -> None:
+        """Add a radio group of run buttons at the bottom right — one per prebuilt run (`self._runs`), labelled
+        with its run key, the first run highest. Nothing is added for a single run. Clicking one shows that run
+        at once: `on_select(index)`, by default the heat map's `_set_run`. `base_y` is the y of the lowest
+        button (pixels); by default the group sits above the heat map's scale buttons. Tracks the right window
+        edge on resize (`_reposition_run_selector`)."""
         n = len(self._runs)
         if n < 2:
             return
         self._run_size = size
-        base_y = self._scale_header_y + size + 14  # just above the "scale:" header
+        self._run_select = self._set_run if on_select is None else on_select
+        if base_y is None:
+            base_y = self._scale_header_y + size + 14  # just above the "scale:" header
         self._run_button_ys = [base_y + (n - 1 - j) * (size + gap) for j in range(n)]
         self._run_header_y = base_y + n * (size + gap) + 4
         longest = max(len(run.label) for run in self._runs)
@@ -1101,7 +1210,7 @@ class plottingClass:
         def callback(state: bool) -> None:
             for j, widget in enumerate(self._run_buttons):
                 widget.GetRepresentation().SetState(1 if j == index else 0)
-            self._set_run(index)
+            self._run_select(index)
         return callback
 
     def _set_run(self, index: int) -> None:

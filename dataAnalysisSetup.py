@@ -42,6 +42,10 @@ except (ImportError, AttributeError):
 PROFILE_STEP = 1   # draw every Nth profile  (3D subsampling; points ~ total / (PROFILE_STEP * POINT_STEP))
 POINT_STEP = 2     # draw every Nth point
 VOXEL_SIZE = 10    # keep one point per cube of this edge (profile units, 0.01 mm; None = off) — see plottingClass
+# Preprocessing view with SEVERAL runs prebuilt (`iter_runs_with_raw`): keep every Nth profile of each run. The view
+# holds the raw cloud, the floor and the filament per run — about 0.8 GB per 24 000 profiles drawn in full, too
+# much for all runs at once. A kept profile keeps all its points; one run alone is drawn in full.
+PREPROCESSING_RUNS_STEP = 4
 
 # Per-segment shape features for the 2D stepwise plot (thinning / rupture; one value per segment)
 # — compared per speed level. The body steadiness values are heat-map-only (see
@@ -156,6 +160,36 @@ def iter_runs(keys: "tuple[str, ...] | list[str] | None" = None) -> "Iterator[li
         yield profiles
 
 
+def iter_runs_with_raw(keys: "tuple[str, ...] | list[str] | None" = None,
+                       step: int = PREPROCESSING_RUNS_STEP) -> "Iterator[tuple[list, list]]":
+    """Yield the runs one at a time as (raw, processed): each run's processed profiles WITH their points and the
+    same profiles before the levelling (reconstructed from the cache's `level_angle` / `level_offset`).
+
+    For the preprocessing view (`plottingClass.plot_preprocessing`), which builds its layers run by run. With
+    several runs every run is thinned to every `step`-th profile before anything is built — the layers of all
+    runs in full do not fit in memory; the belt travel between the kept profiles stays right, since it is
+    speed x time. Nothing is kept between runs. A single run goes through `load()` instead: in full, and cached.
+
+    Args:
+        keys: run keys from `datasetConfig.EXPERIMENTS`. Default: `datasetConfig.ACTIVE_RUNS`, or just the
+            `ACTIVE` run when that is empty.
+        step: with several runs, keep every `step`-th profile of each.
+    """
+    keys = _run_keys(keys)
+    if len(keys) == 1:
+        yield load(keys[0])
+        return
+    for number, key in enumerate(keys, start=1):
+        exp = datasetConfig.get_experiment(key)
+        profiles, attrs = _read_run(exp)
+        processed = profiles[::step]
+        del profiles  # the profiles left out are not needed any more
+        raw = unlevel_profiles(processed, float(attrs["level_angle"]), float(attrs["level_offset"]))
+        print(f"Run {number} of {len(keys)}: {exp.key} ({exp.material}), {len(processed)} profiles "
+              f"(every {step}{'th' if step > 3 else ('st', 'nd', 'rd')[step - 1]} one)")
+        yield raw, processed
+
+
 def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = False,
               force: bool = False) -> list:
     """Load one or several runs as ONE list of processed profiles, for the 2D analysis cells.
@@ -201,7 +235,8 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 
 # Public workbench surface: what the dataAnalysis cells import from here (data loader + the plot entry points,
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
-__all__ = ["load", "load_runs", "iter_runs", "profile3Dplotting", "compare_features", "plot_feature_plc_trends",
+__all__ = ["load", "load_runs", "iter_runs", "iter_runs_with_raw", "profile3Dplotting", "compare_features",
+           "plot_feature_plc_trends", "PREPROCESSING_RUNS_STEP",
            "plot_mass_balance", "mass_balance_lines",
            "plot_feature_proportion", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES", "PROPORTION_SUBJECTS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",

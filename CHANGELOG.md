@@ -9,6 +9,20 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **3D preprocessing cell: every run of `ACTIVE_RUNS`, switched with "run" buttons**
+  (`profile3Dplotting.plottingClass.plot_preprocessing`, `add_layer_toggles(..., other_runs=…)`,
+  `_show_layer_run`; `dataAnalysisSetup.iter_runs_with_raw`, `PREPROCESSING_RUNS_STEP`). Until now the cell
+  showed the single `ACTIVE` run. Every run's layers are prebuilt and one run is shown; the run buttons of the
+  heat map (now reusable: `_add_run_selector(base_y=…, on_select=…)`) switch at once and keep the layer ticks
+  and the camera. The view is built run by run, with one run's points in memory at a time.
+  - Memory: the view holds the raw cloud, the floor and the filament per run — measured about 0.8 GB per
+    24 000 profiles in full, about 10 GB for the eight runs, more than this machine (16.9 GB) can spare. So with
+    several runs each run is thinned to every 4th profile (`PREPROCESSING_RUNS_STEP`; a kept profile keeps all
+    its points, and the belt travel between kept profiles stays right): the eight runs build in about 50 s and
+    take about 1.6 GB (38 M points). One run alone (`ACTIVE_RUNS` empty) is drawn in full, as before.
+  - The separate one-colour "processed" layer is gone (user decision): floor + filament are the processed
+    cloud. The layer list moved from the cell into `_preprocessing_layers`.
+  - Tests: `tests/test_preprocessing_runs.py` (which layers are visible, switching the run; no window needed).
 - **Stepwise plot: `massBalanceTotal` — the mass balance per run and speed level, all belt added up**
   (`featurePlcTrends.py`: `MASS_BALANCE_TOTAL`, `LEVEL_TOTAL_FEATURES`, `_level_totals`;
   `profileProcessingAlgorithms.run_level_profiles`, which `mass_balance_table` now uses too — its output is
