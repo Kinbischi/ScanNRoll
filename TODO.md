@@ -61,17 +61,22 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       stepwise plot has `filamentShare` (% of the belt covered by filament, per speed level), and
       `FeaturePlcPlot._breaking_share` holds the zone share per level; showing that zone share is still open.
 - [ ] **Three-sensor merge — in progress** (plan of 2026-12-12, one step at a time; see ARCHITECTURE.md §4.1
-      "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`) and step 1 (side sensors read, paired by
+      "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`), step 1 (side sensors read, paired by
       frame counter, aligned with one rigid transform per run; 2D cross-section viewer, 3D three-cloud view,
-      `--check-sensors`). Next: step 2, the merged outline shown in the viewer (right sensor from its floor
-      contact up to the hand-over, centre sensor for the middle of the bead, left sensor down to its floor
-      contact) — then a second cache per run (twin key `<run>_3L`, same fields; the one-laser caches stay
-      untouched), the twins in the existing plots, and the water/clay 2 runs as the no-undercut test.
+      `--check-sensors`) and step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
+      the viewer and in a cell with the run's numbers). Next: step 3, a second cache per run (twin key
+      `<run>_3L`, same fields; the one-laser caches stay untouched) — then the twins in the existing plots,
+      and the water/clay 2 runs as the no-undercut test.
       Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
       side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
       (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be
-      used; default: the top-down outline there, flagged; (c) whether the left sensor's frame of the trigger
-      before is paired (it sees a cross-section 0.5–0.9 frames early; the right one 0.2–0.5 frames late);
+      used; default: the top-down outline there, flagged; (c) the frame pairing: the merge takes the
+      whole frame nearest to each sensor's measured lag (left −1, right 0), but the true lag is a fraction of
+      a frame and moves with the belt speed (left −1.0 … −0.65, right +0.30 … +0.47 frames), so the right
+      sensor in particular sits half-way between two frames. To remove the remaining mismatch (0.06 / 0.09 mm
+      on the bead top where the cross-section changes), interpolate each side sensor between its two
+      neighbouring frames at the fractional lag — in its own raw frame, where a profile is one height per
+      column — with the lag as a function of the belt speed;
       (d) the remaining scale difference between the sensors (left 0.2 %, right 0.5 %) is not fitted — a
       fourth fit parameter would remove the small biases on tops and floor; (e) for future campaigns: scan a
       known object (a round bar or a step gauge on the belt) once per day with all three sensors, so the

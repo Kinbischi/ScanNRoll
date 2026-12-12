@@ -151,8 +151,9 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
   the analysis reads the **centre** one. The two side sensors look at the same laser line from about 46° on
   either side and see the flanks of the bead down to the floor; `sensorMerge.py` pairs their frames with the
   centre's (by the sensors' frame counters — their clocks are not reliable between sensors) and aligns them
-  to the centre frame, and two workbench cells show the three together (2D cross-sections, 3D clouds).
-  Merging them into one cross-section is work in progress. The May captures are from one sensor.
+  to the centre frame, merges the three views into one outline per profile, and three workbench cells show
+  it (2D cross-sections with the merged outline, 3D clouds, the run's numbers). The merged profiles are not
+  stored yet — a second cache per run is the next step. The May captures are from one sensor.
 - **Machine log (PLC):** its clock runs ahead of the capture PC's clock; the offset per day (May 564 s,
   September 659 s) and how it was determined are explained in `datasetConfig.py`. The sensor sits ~0.5 m of
   belt behind the nozzle, so every PLC value on a profile is the one from when that material was laid down.

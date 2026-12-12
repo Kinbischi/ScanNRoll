@@ -67,6 +67,16 @@ class profileData:
     maxHeight: Optional[float] = None
     maxPlace: Optional[int] = None
 
+    # --- Three-sensor merge (sensorMerge.merge_profiles): set only on a merged profile, whose x / z / floorMask
+    # are the merged cloud — the centre sensor's points with the flanks replaced by the side sensors' ---
+    pointSensor: Optional[np.ndarray] = None    # per-point sensor of the merged cloud: 0 centre, 1 left, 2 right
+    areaTopDown: Optional[float] = None         # the one-laser (top-down) areaShoelace of this profile (profile-unit^2)
+    widthTopDown: Optional[float] = None        # the one-laser (top-down) widthOuter of this profile
+    contactWidth: Optional[float] = None        # width on which the bead touches the floor: x-distance between the two floor contacts the side sensors see; NaN if a side is missing or the bead is lifted
+    sideViews: Optional[float] = None           # how many side sensors the merged outline uses (0, 1 or 2)
+    isLifted: Optional[bool] = None             # True = the bead does not touch the floor here (the side sensors' sight lines cross under it)
+    mergeMismatch: Optional[float] = None       # largest height difference between a side sensor and the centre sensor where the outline changes from one to the other
+
     # --- Absolute time + PLC machine log, joined by timestamp (see plcData.join_plc_to_profiles) ---
     arrivalTime: Optional[float] = None        # capture-PC Unix timestamp (from raw sensor arrival_time)
     sensorTime: Optional[float] = None         # sensor clock (timestamp_sec+usec); low-jitter dt

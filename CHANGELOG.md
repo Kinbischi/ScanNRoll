@@ -9,6 +9,50 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 2: the merged outline — one cross-section per profile from the three views**
+  (`sensorMerge.merge_profile`, `merge_profiles`, `merge_summary_lines`, `MergedProfile`,
+  `SideSensor.merge_lag` / `merge_partner`; the outline in `sensorOverlay`; a new cell in `dataAnalysis.py`; new
+  optional `profileData` fields `pointSensor`, `areaTopDown`, `widthTopDown`, `contactWidth`, `sideViews`,
+  `isLifted`, `mergeMismatch`). Still in memory only: nothing is stored, the one-laser caches and pipeline are
+  untouched.
+  - **The outline** of a profile with a bead: the right sensor's points from its floor contact up the right
+    flank to the hand-over, the centre sensor's over the middle ± 20 % of the bead width, the left sensor's down
+    the left flank to its floor contact. Floor contact = the first side point within 0.3 mm of the floor beside
+    the bead. Where a side sensor cannot see lower, its points jump from the bead to the floor along its sight
+    line and the outline follows — what no sensor sees counts as material, so the merged area is an upper bound.
+    Lower ends that cross mean the bead hangs in the air (a filament end at a rupture): both pieces are cut at
+    the crossing and the profile is marked lifted. A side view that is missing, cannot be followed from the
+    floor to the top (mostly the first ~15 profiles of a segment), or differs from the centre by more than
+    1.5 mm at the hand-over is not used: that side keeps the top-down outline.
+  - **Measures on the merged cloud** by the pipeline's own functions: `widthOuter`, the heights, `areaShoelace`
+    (closed along z = 0 as before); the one-laser values stay beside them as `areaTopDown` / `widthTopDown`.
+    Whether a profile holds filament is still decided by the centre sensor, so the segments are the same.
+  - **Frame pairing**: each side sensor is paired at the whole frame nearest to its measured lag — in all seven
+    runs the left sensor's frame of the trigger before, the right sensor's of the same trigger. The true lag
+    is a fraction of a frame and moves with the belt speed (Exp1Good: left −1.00 … −0.65 frames from 0.10 to
+    0.22 m/s, right +0.30 … +0.47), so no whole frame fits everywhere: where the cross-section changes along
+    the belt, the left sensor fits best one frame earlier in 88 % of the profiles and at the same trigger in
+    11 %, the right one at the same trigger in 60 % and one frame later in 38 %. With the nearest whole frame
+    the sensors then differ by 0.06 mm (left) and 0.09 mm (right) on the bead top there. Interpolating between
+    the two neighbouring frames is left for later (TODO).
+  - **Measured on the seven processed September runs** (in memory; study values of 2026-12-12 in brackets
+    where they differ): both side views used on 96.0–97.5 % of the profiles with a bead, one on 1.4–2.5 %, none
+    on 0.9–2.0 %; bead lifted in 584–1194 profiles per run; merged area 91.5–93.4 % of the top-down area;
+    `widthOuter` 103.1–104.3 % of the top-down width (the centre sensor loses the last steep bit of each
+    flank); floor contact on 50–55 % of the width; side against centre where the outline changes sensor
+    0.05–0.07 mm (median), 0.16–0.25 mm (95 %). `heightP95` −0.2 %, `heightSmooth` unchanged (Exp1Good).
+    **Mass balance, whole run, top-down → merged**: Exp1Ok 105.9 → 97.4 %, Exp1Good 104.2 → 96.4 %, Exp2Good1
+    106.1 → 98.0 % (study 99.2), Exp2Good2 112.0 → 101.6 %, Exp3Good1 106.6 → 96.3 %, Exp3Good2 106.6 → 96.4 %,
+    Exp3Good3Inverse 104.2 → 93.8 %. Range over the speed levels, Exp1Good: 100.1–105.4 → 94.7–97.1 %. Single
+    levels stay off (Exp2Good2 at 0.16 / 0.19 m/s: 110 / 114.5 %; Exp3Good3Inverse at 0.11 m/s: 73 %), so those
+    are not an area effect.
+  - **Viewer**: the merged outline in black over the three sensors' points, the merged and the top-down area
+    and what the outline uses in a second title line; the "frame" radios start at the frame the merge pairs and
+    the outline follows them; key `o` hides the outline. **Cell** "Three sensors — the merged outline in
+    numbers": the summary above and the mass-balance table with both areas for the `ACTIVE` run (10 s).
+  - Tests: `tests/test_sensor_merge.py` +6 (19): the merged area of a round bead equals its analytic
+    cross-section within 1.5 %, the top-down area is the undercut larger, contact width, a missing side view,
+    a lifted bead closed where the sight lines cross, the input profiles untouched, the viewer's outline.
 - **Three sensors, step 1: the two side sensors are read, paired and aligned — and can be looked at**
   (new `sensorMerge.py`, `sensorOverlay.py`; `profileLoading.load_side_sensors` + `SensorFrames`;
   `datasetConfig.LEFT_SENSOR_IP` / `RIGHT_SENSOR_IP` + `Experiment.side_ips`;

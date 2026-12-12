@@ -76,9 +76,14 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   down to the floor — what the top-down view hides. `sensorMerge` pairs the frames of one trigger through the
   sensors' own frame counters (`pair_frames`; the sensor clocks are not reliable between sensors) and aligns
   each side sensor with ONE rigid transform per run into the levelled centre frame (`fit_sensor_transform`;
-  never per profile — the mount is rigid). So far for looking at the data only (2D cross-section viewer,
-  3D three-cloud view, `python profileProcessing.py --check-sensors <keys>`); the one-laser analysis and its
-  caches are unchanged, a merged profile is the next step.
+  never per profile — the mount is rigid). `merge_profile` then puts one **merged outline** together per
+  profile: right sensor from its floor contact up to the hand-over, centre sensor over the middle of the
+  bead, left sensor down to its floor contact (a bead whose lower ends cross is **lifted** off the floor; a
+  side view that cannot be used keeps the top-down outline). The merged area is about 93 % of the top-down
+  area and still an upper bound (what no sensor sees counts as material). So far in the workbench only (2D
+  cross-section viewer with the outline, 3D three-cloud view, a cell with the run's numbers,
+  `python profileProcessing.py --check-sensors <keys>`); the one-laser analysis and its caches are unchanged,
+  a second cache with the merged profiles is the next step.
 - **Registration** (legacy, dormant) = the old attempt at the same: aligning overlapping left/centre/right
   profiles in `x` per profile and joining them (`profileRegistration.py`; superseded by `sensorMerge`).
 
@@ -102,8 +107,8 @@ Python/
 ├── profileProcessingAlgorithms.py        # ACTIVE  processing algorithms (rotate/level/smooth/width/flatness/runs)
 ├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / rupture)
 ├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O) + load_side_sensors (side sensors of a three-sensor capture)
-├── sensorMerge.py                        # ACTIVE  three sensors: pair the frames of one trigger, align each side sensor to the centre frame (one rigid transform per run)
-├── sensorOverlay.py                      # ACTIVE  matplotlib 2D cross-section viewer of the three sensors (centre / left / right overlaid, slider through the run)
+├── sensorMerge.py                        # ACTIVE  three sensors: pair the frames of one trigger, align each side sensor to the centre frame (one rigid transform per run), merge the three views into one outline per profile
+├── sensorOverlay.py                      # ACTIVE  matplotlib 2D cross-section viewer of the three sensors (centre / left / right overlaid + the merged outline, slider through the run)
 ├── plcData.py                            # ACTIVE  PLC machine-log CSV load + join at the deposition moment (+ the two alignment checks)
 ├── profile3Dplotting.py                  # ACTIVE  PyVista 3D plotting + print-path geometry
 ├── compareGroups.py                      # ACTIVE  groups several runs by material / run (+ fixed colours) for the comparing 2D plots

@@ -4,7 +4,8 @@ For judging, profile by profile, how the two side sensors fit onto the centre se
 centre profile in red, the left sensor in blue, the right sensor in green — all in the run's levelled centre
 frame, so matching surfaces lie on top of each other and the side sensors add the flanks down to the floor.
 Step through the run with the slider or the arrow keys; the strip below shows the bead height over the run and
-where a side sensor has no frame, and a click on it jumps there.
+where a side sensor has no frame, and a click on it jumps there. Over the points lies the **merged outline**
+(`sensorMerge.merge_profile`) in black, with the top-down and the merged area in the title.
 
 A plot module, off the pipeline: it reads the one-laser profiles and the aligned side sensors, changes nothing.
 """
@@ -15,8 +16,8 @@ import numpy as np
 from matplotlib.widgets import RadioButtons, Slider
 
 from profilePointsClass import profileData
-from profileProcessingAlgorithms import PROFILE_UNITS_TO_MM
-from sensorMerge import SideSensor
+from profileProcessingAlgorithms import PROFILE_UNITS_TO_MM, _filament_area_shoelace
+from sensorMerge import SideSensor, merge_profile
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ BEAD_MARGIN_MM = 6.0                       # "bead" zoom: this much floor shown 
 HEIGHT_MARGIN_MM = 3.0                     # ... and this much room above the highest bead
 FLOOR_MARGIN_MM = 2.0                      # room shown below z = 0
 KEY_STEPS = {"left": -1, "right": 1, "down": -10, "up": 10, "pagedown": -100, "pageup": 100}  # profiles per key
+OUTLINE_KEY = "o"                          # shows / hides the merged outline
 POINT_SIZE = 3
 
 
@@ -68,7 +70,9 @@ class SensorOverlayPlot:
     Left panel: "view" switches between the overlay in the common frame and the three sensors' own raw frames
     (what each sensor delivers before any transform); "zoom" between the bead and the full sensor width; the two
     "frame" radios show a side sensor's frame of the trigger before or after instead of the same trigger — the
-    laser lines do not meet the belt at exactly the same place, which shows at ruptures.
+    laser lines do not meet the belt at exactly the same place, which shows at ruptures. They start at the frame
+    the merge pairs (`SideSensor.merge_lag`), and the merged outline follows the choice, so its effect on the
+    outline and the area can be seen.
     """
 
     def __init__(self, profiles: list[profileData], sensors: dict[str, SideSensor],
@@ -80,8 +84,11 @@ class SensorOverlayPlot:
         self._raw = raw
         self._title = title
         self._n = len(profiles)
-        self._lag = {name: 0 for name in sensors}
-        self._partners = {(name, 0): sensor.pairing.partner for name, sensor in sensors.items()}
+        # the frame shown per side sensor: at first the one the merge pairs (kept inside the radio's choices)
+        self._lag = {name: int(np.clip(sensor.merge_lag, FRAME_LAGS[0], FRAME_LAGS[-1]))
+                     for name, sensor in sensors.items()}
+        self._partners = {(name, lag): sensors[name].pairing.lagged(lag) for name, lag in self._lag.items()}
+        self._outline_on = True
         self._view, self._zoom = VIEWS[0], ZOOMS[0]
 
         arrival = np.array([np.nan if p.arrivalTime is None else float(p.arrivalTime) for p in profiles])
@@ -99,6 +106,7 @@ class SensorOverlayPlot:
                        for name in ("centre", *sensors)}
         self._raw_lines = {name: axes.plot([], [], ".", ms=POINT_SIZE, color=SENSOR_COLOURS[name])[0]
                            for name, axes in zip(("centre", *sensors), self._raw_axes)}
+        self._outline, = self.ax.plot([], [], "-", color="k", linewidth=1.0, label="merged outline")
         self.ax.axhline(0.0, color="0.5", linewidth=0.6)
         self.ax.set_xlabel("x [mm]", fontsize=11)
         self.ax.set_ylabel("height above the floor [mm]", fontsize=11, labelpad=8)
@@ -183,8 +191,8 @@ class SensorOverlayPlot:
         y = 0.82
         for label, options, active, handler in (
                 ("view", VIEWS, 0, self._on_view), ("zoom", ZOOMS, 0, self._on_zoom),
-                *((f"{name} frame", tuple(f"{lag:+d}" if lag else "same trigger" for lag in FRAME_LAGS), 1,
-                   self._lag_handler(name)) for name in self._sensors)):
+                *((f"{name} frame", tuple(f"{lag:+d}" if lag else "same trigger" for lag in FRAME_LAGS),
+                   FRAME_LAGS.index(self._lag[name]), self._lag_handler(name)) for name in self._sensors)):
             height = 0.035 + 0.035 * len(options)
             axes = self.fig.add_axes((0.01, y - height, 0.115, height), frame_on=True)
             axes.set_title(label, fontsize=10)
@@ -194,8 +202,8 @@ class SensorOverlayPlot:
             radio.on_clicked(handler)
             self._radios.append(radio)  # keep the widget alive
             y -= height + 0.05
-        self.fig.text(0.01, 0.045, "keys (click the plot first):\nleft / right = 1 profile\nup / down = 10\n"
-                      "page up / down = 100", fontsize=8, color="0.3")
+        self.fig.text(0.01, 0.03, "keys (click the plot first):\nleft / right = 1 profile\nup / down = 10\n"
+                      f"page up / down = 100\n{OUTLINE_KEY} = merged outline on / off", fontsize=8, color="0.3")
 
     # ----------------------------------------------------------------------------------------- events
     def _on_view(self, label: str) -> None:
@@ -221,6 +229,9 @@ class SensorOverlayPlot:
     def _on_key(self, event) -> None:
         if event.key in KEY_STEPS:
             self._slider.set_val(int(np.clip(self._index + KEY_STEPS[event.key], 0, self._n - 1)))
+        elif event.key == OUTLINE_KEY:
+            self._outline_on = not self._outline_on
+            self._show(self._index)
 
     def _on_click(self, event) -> None:
         if event.inaxes is self.strip_ax and event.xdata is not None:
@@ -246,8 +257,34 @@ class SensorOverlayPlot:
             return None
         return sensor.frames.points(j) if raw else sensor.transform.apply(*sensor.frames.points(j))
 
+    def _merged_text(self, index: int) -> str:
+        """Merge profile `index` with the side frames shown, draw its outline (closed along z = 0, as the area
+        is measured) and return the title's second line: the merged area against the top-down one."""
+        p = self._profiles[index]
+        merged = merge_profile(p, *(self._side_points(name, index, raw=False) if name in self._sensors else None
+                                    for name in ("left", "right")))
+        if merged is None:
+            self._outline.set_data([], [])
+            return "no bead in the centre profile"
+        x, z = merged.outline
+        if merged.lifted:   # a closed loop above the floor: it starts and ends at the same point
+            self._outline.set_data(_mm(x), _mm(z))
+        else:               # closed straight down to z = 0 at both ends and along the floor
+            self._outline.set_data(_mm(np.concatenate([x, [x[-1], x[0], x[0]]])),
+                                   _mm(np.concatenate([z, [0.0, 0.0, z[0]]])))
+        area = _filament_area_shoelace(x, z) * UNITS2_TO_MM2
+        top_down = _value(p, "areaShoelace", UNITS2_TO_MM2)
+        share = f" = {100.0 * area / top_down:.0f} % of the top-down {top_down:.0f} mm²" if top_down > 0 else ""
+        used = [name for name, on in (("left", merged.left_used), ("right", merged.right_used)) if on]
+        notes = [f"side views used: {' + '.join(used) if used else 'none (top-down outline)'}"]
+        if merged.lifted:
+            notes.append("bead lifted off the floor")
+        elif np.isfinite(merged.contact_width):
+            notes.append(f"floor contact {merged.contact_width * PROFILE_UNITS_TO_MM:.1f} mm wide")
+        return f"merged outline: area {area:.0f} mm²{share}   |   " + "   |   ".join(notes)
+
     def _show(self, index: int) -> None:
-        """Draw profile `index`: the three sensors' points, the title line, the strip cursor."""
+        """Draw profile `index`: the three sensors' points, the merged outline, the title, the strip cursor."""
         self._index = index
         p = self._profiles[index]
         raw = self._view != VIEWS[0]
@@ -268,7 +305,9 @@ class SensorOverlayPlot:
                 f"height {_text(_value(p, 'heightP95', PROFILE_UNITS_TO_MM), 1)} mm   "
                 f"width {_text(_value(p, 'widthOuter', PROFILE_UNITS_TO_MM), 1)} mm   "
                 f"area {_text(_value(p, 'areaShoelace', UNITS2_TO_MM2), 0)} mm²   |   {',  '.join(state)}")
-        self.fig.suptitle(text, fontsize=10, y=0.975)
+        merged_text = self._merged_text(index)   # also draws the outline
+        self._outline.set_visible(self._outline_on)
+        self.fig.suptitle(f"{text}\n{merged_text}", fontsize=10, y=0.985)
         self._cursor.set_xdata([self._time[index], self._time[index]])
         self.fig.canvas.draw_idle()
 

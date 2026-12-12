@@ -13,8 +13,15 @@ to the floor — what the top-down view hides. This module pairs the frames and 
    the surface both sensors see (floor and bead top) refines them. The sensors are mounted rigidly, so the
    transform is fitted once per run and never per profile.
 
+3. **Merge** (`merge_profile`, `merge_profiles`): per profile with a bead, one outline from the three views —
+   the right sensor from its floor contact up to the hand-over, the centre sensor for the middle of the bead,
+   the left sensor down to its floor contact. What no sensor sees still counts as material (below the lowest
+   visible point the outline follows the side sensor's sight line), so the merged area is an upper bound — a
+   much tighter one than the top-down view's.
+
 Units: profile units (1 unit = 0.01 mm) and degrees, like the rest of the pipeline.
 """
+import copy
 import logging
 from dataclasses import dataclass, field
 
@@ -23,7 +30,10 @@ from scipy.optimize import least_squares
 
 from profileLoading import SensorFrames, load_side_sensors
 from profilePointsClass import profileData
-from profileProcessingAlgorithms import PROFILE_UNITS_TO_MM, get_baseline_from_profileBorder
+from profileProcessingAlgorithms import (
+    PROFILE_UNITS_TO_MM, get_baseline_from_profileBorder, measure_filament_area, measure_filament_height,
+    width_from_filament_edges,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +68,23 @@ FIT_LOSS_SCALE = 10.0        # residuals beyond this (units; 0.1 mm) are down-we
 LAG_MAX_FRAMES = 3           # the lag between a side sensor and the centre is looked for within +- this many frames
 LAG_HEIGHT_PERCENTILE = 97   # a side frame's bead height: this percentile of its heights over the bead's lane
 LAG_LANE_MARGIN = 200.0      # the bead's lane = where the centre's beads lie, widened by this (units; 2 mm)
+
+# --- merge ---
+SENSOR_CODES: dict[str, int] = {"centre": 0, "left": 1, "right": 2}  # `profileData.pointSensor` of a merged point
+HANDOVER_FRACTION = 0.2        # the centre sensor keeps the middle +- this share of the bead width (it sees the
+                               # top squarely); outside it the side sensors take over
+SIDE_ON_BEAD_FRACTION = 0.4    # a side point above this share of the bead height, over the bead, is on the bead
+SIDE_BEAD_MARGIN = 300.0       # "over the bead" = within the top-down bead edges widened by this (units; 3 mm)
+SIDE_FLOOR_WINDOW = (200.0, 600.0)  # the floor level beside the bead: a side sensor's points this far outside the
+                               # top-down bead edge (units; 2 to 6 mm)
+MIN_FLOOR_POINTS = 5           # ... at least this many, else the side is not used
+CONTACT_TOLERANCE = 30.0       # the floor contact: the first side point within this of that floor level (units; 0.3 mm)
+SIDE_TAKEOVER = 200.0          # the side sensor's floor replaces the centre's from this far outside the top-down
+                               # bead edge inwards (units; 2 mm): it sees the floor under the overhang
+MIN_CHAIN_POINTS = 8           # a side sensor's piece of the outline needs at least this many points
+MAX_HANDOVER_MISMATCH = 150.0  # side and centre must agree within this where one takes over (units; 1.5 mm), else
+                               # the side is not used for that profile
+MAX_CROSSING_SEGMENTS = 25     # how far up from the two floor contacts a crossing of the lower ends is looked for
 
 
 @dataclass
@@ -118,6 +145,17 @@ class SideSensor:
         if j < 0:
             return None
         return self.transform.apply(*self.frames.points(j))
+
+    @property
+    def merge_lag(self) -> int:
+        """The whole frame the merge pairs: the one nearest to the measured `frame_lag` (0 = the same trigger).
+        The true lag is a fraction of a frame and changes a little with the belt speed, so up to half a frame
+        of mismatch remains — it shows only where the cross-section changes within a millimetre of belt."""
+        return int(round(self.frame_lag)) if np.isfinite(self.frame_lag) else 0
+
+    def merge_partner(self) -> np.ndarray:
+        """Per centre profile the index of the side frame the merge uses (-1 = none): `pairing` at `merge_lag`."""
+        return self.pairing.partner if self.merge_lag == 0 else self.pairing.lagged(self.merge_lag)
 
 
 def _rigid(x: np.ndarray, z: np.ndarray, angle_deg: float, tx: float, tz: float
@@ -448,3 +486,291 @@ def sensor_check_lines(sensors: dict[str, SideSensor], level_angle_deg: float) -
             f"floor {t.floor_residual * PROFILE_UNITS_TO_MM:.3f} mm (bias {t.floor_bias * PROFILE_UNITS_TO_MM:+.3f}), "
             f"{t.pairs} pairs | frame lag {sensor.frame_lag:+.2f} (correlation {sensor.lag_agreement:.3f})")
     return lines
+
+
+# ------------------------------------------------------------------------------------------------- the merge
+@dataclass
+class MergedProfile:
+    """One profile's merged cross-section (`merge_profile`): the centre sensor's points with the flanks of the
+    bead replaced by the side sensors', ordered like a profile (x falls with the index along the floor)."""
+    x: np.ndarray
+    z: np.ndarray
+    floor: np.ndarray        # per point: True = floor (the merged `floorMask`)
+    sensor: np.ndarray       # per point: the sensor it comes from (`SENSOR_CODES`)
+    left_used: bool          # the left sensor's view is part of the outline
+    right_used: bool
+    lifted: bool             # the bead does not touch the floor: the side sensors' sight lines cross under it
+    contact_width: float     # x-distance between the two floor contacts; NaN if a side is unused or the bead lifted
+    mismatch: float          # largest |height difference| side vs centre at a hand-over; NaN if no side is used
+
+    @property
+    def outline(self) -> tuple[np.ndarray, np.ndarray]:
+        """The bead's outline: the merged points from the first to the last filament point (what the area is
+        measured on, closed along z = 0)."""
+        filament = np.flatnonzero(~self.floor)
+        span = slice(int(filament[0]), int(filament[-1]) + 1)
+        return self.x[span], self.z[span]
+
+
+def _floor_level(x: np.ndarray, z: np.ndarray, lo: float, hi: float) -> "float | None":
+    """Height of the floor in a side sensor's view between x = lo and hi; None with too few points there."""
+    window = (x > lo) & (x < hi)
+    return float(np.median(z[window])) if int(window.sum()) >= MIN_FLOOR_POINTS else None
+
+
+def _right_chain(x: np.ndarray, z: np.ndarray, left: float, right: float, height: float, handover: float
+                 ) -> "tuple[int, int, int] | None":
+    """The right sensor's piece of the outline. Its points run, with the index, from its near floor (right of
+    the bead) over the floor contact and up the right flank to the top and beyond. Returns (first floor index
+    taken, index of the floor contact, index of the first point past the hand-over): floor = [start, contact),
+    outline = [contact, past). None if the view cannot be used."""
+    on_bead = np.flatnonzero((z > SIDE_ON_BEAD_FRACTION * height)
+                             & (np.abs(x - 0.5 * (left + right)) < 0.5 * (right - left) + SIDE_BEAD_MARGIN))
+    level = _floor_level(x, z, right + SIDE_FLOOR_WINDOW[0], right + SIDE_FLOOR_WINDOW[1])
+    if on_bead.size == 0 or level is None:
+        return None
+    first = int(on_bead[0])
+    low = np.flatnonzero(z[:first] < level + CONTACT_TOLERANCE)   # floor points before the bead
+    beyond = np.flatnonzero(x[first:] < handover)
+    if low.size == 0 or beyond.size == 0:
+        return None
+    contact, past = int(low[-1]), first + int(beyond[0])
+    if past - contact < MIN_CHAIN_POINTS or z[past - 1] < 0.5 * height:   # too short, or it never reaches the top
+        return None
+    takeover = np.flatnonzero(x[:contact] <= right + SIDE_TAKEOVER)
+    return (int(takeover[0]) if takeover.size else contact), contact, past
+
+
+def _left_chain(x: np.ndarray, z: np.ndarray, left: float, right: float, height: float, handover: float
+                ) -> "tuple[int, int, int] | None":
+    """The left sensor's piece of the outline. Its points run, with the index, from its far floor over the top
+    and down the left flank to the floor contact and its near floor (left of the bead). Returns (index of the
+    first point past the hand-over, index of the floor contact, index after the last floor point taken):
+    outline = [first, contact], floor = (contact, end). None if the view cannot be used."""
+    on = ((z > SIDE_ON_BEAD_FRACTION * height)
+          & (np.abs(x - 0.5 * (left + right)) < 0.5 * (right - left) + SIDE_BEAD_MARGIN))
+    on_bead = np.flatnonzero(on)
+    level = _floor_level(x, z, left - SIDE_FLOOR_WINDOW[1], left - SIDE_FLOOR_WINDOW[0])
+    begin = np.flatnonzero(on & (x < handover))
+    if on_bead.size == 0 or level is None or begin.size == 0:
+        return None
+    first, last = int(begin[0]), int(on_bead[-1])
+    low = np.flatnonzero(z[last + 1:] < level + CONTACT_TOLERANCE)   # floor points after the bead
+    if low.size == 0:
+        return None
+    contact = last + 1 + int(low[0])
+    if contact - first < MIN_CHAIN_POINTS or z[first] < 0.5 * height:
+        return None
+    released = np.flatnonzero(x[contact + 1:] < left - SIDE_TAKEOVER)
+    return first, contact, (contact + 1 + int(released[0]) if released.size else x.shape[0])
+
+
+def _segment_crossing(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray, p4: np.ndarray) -> "np.ndarray | None":
+    """Where the segments p1-p2 and p3-p4 cross; None if they do not."""
+    d1, d2 = p2 - p1, p4 - p3
+    denominator = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(denominator) < 1e-12:
+        return None
+    t = ((p3[0] - p1[0]) * d2[1] - (p3[1] - p1[1]) * d2[0]) / denominator
+    u = ((p3[0] - p1[0]) * d1[1] - (p3[1] - p1[1]) * d1[0]) / denominator
+    return p1 + t * d1 if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0 else None
+
+
+def _cut_crossing(right: np.ndarray, left: np.ndarray) -> "tuple[np.ndarray, np.ndarray] | None":
+    """Cut two outline pieces where their lower ends cross — a bead that does not touch the floor.
+
+    `right` ([n, 2], from its floor contact upwards) and `left` ([m, 2], ending at its floor contact) are the
+    side sensors' pieces. Below the lowest point a sensor sees, its piece follows its sight line down to the
+    floor; under a lifted bead the two sight lines cross. Returns the two pieces shortened to the crossing point
+    (the first point of `right`, the last of `left`), or None if they do not cross near their ends."""
+    for i in range(min(MAX_CROSSING_SEGMENTS, right.shape[0] - 1)):
+        for k in range(min(MAX_CROSSING_SEGMENTS, left.shape[0] - 1)):
+            j = left.shape[0] - 1 - k
+            point = _segment_crossing(right[i], right[i + 1], left[j], left[j - 1])
+            if point is not None:
+                return np.vstack([point, right[i + 1:]]), np.vstack([left[:j], point])
+    return None
+
+
+def merge_profile(centre: profileData, left: "tuple[np.ndarray, np.ndarray] | None",
+                  right: "tuple[np.ndarray, np.ndarray] | None") -> "MergedProfile | None":
+    """Merge one centre profile with the two side views of the same cross-section.
+
+    The outline of the bead is put together from the three views: the right sensor from its floor contact up to
+    the hand-over, the centre sensor for the middle +- `HANDOVER_FRACTION` of the bead width, the left sensor
+    down to its floor contact. A side sensor's floor contact is its first point within `CONTACT_TOLERANCE` of
+    the floor beside the bead; where it cannot see lower, its points jump from the bead to the floor along its
+    sight line, and the outline follows. Lower ends that cross mean the bead does not touch the floor (a lifted
+    filament end): both pieces are cut at the crossing. A side view that is missing, cannot be followed from the
+    floor to the top, or disagrees with the centre at the hand-over by more than `MAX_HANDOVER_MISMATCH` is not
+    used: that side keeps the centre's own points.
+
+    Args:
+        centre: a levelled centre profile with `floorMask`; its x falls with the index (as the sensor delivers).
+        left / right: the side sensors' points of the same cross-section in the centre frame (x, z), in their own
+            index order (`SideSensor.profile`), or None where there is no frame.
+
+    Returns the merged profile, or None if the centre profile has no bead (fewer than `MIN_FILAMENT_POINTS`
+    filament points) — it then stays as it is.
+    """
+    bead = _bead(centre)
+    if bead is None:
+        return None
+    x_left, x_right, height = bead
+    middle, width = 0.5 * (x_left + x_right), x_right - x_left
+    hand_right, hand_left = middle + HANDOVER_FRACTION * width, middle - HANDOVER_FRACTION * width
+    filament = np.flatnonzero(~centre.floorMask)
+    first, last = int(filament[0]), int(filament[-1])   # the bead's span in the centre profile (first = right edge)
+    order = np.argsort(centre.x)
+    grid_x, grid_z = centre.x[order], centre.z[order]
+    index = np.arange(centre.x.shape[0])
+    span = (index >= first) & (index <= last)
+
+    mismatches: list[float] = []
+    right_piece = right_floor = left_piece = left_floor = None
+    if right is not None:
+        found = _right_chain(right[0], right[1], x_left, x_right, height, hand_right)
+        if found is not None:
+            start, contact, past = found
+            miss = abs(float(right[1][past - 1] - np.interp(right[0][past - 1], grid_x, grid_z)))
+            if miss <= MAX_HANDOVER_MISMATCH:
+                right_piece = np.column_stack([right[0][contact:past], right[1][contact:past]])
+                right_floor = np.column_stack([right[0][start:contact], right[1][start:contact]])
+                mismatches.append(miss)
+    if left is not None:
+        found = _left_chain(left[0], left[1], x_left, x_right, height, hand_left)
+        if found is not None:
+            begin, contact, end = found
+            miss = abs(float(left[1][begin] - np.interp(left[0][begin], grid_x, grid_z)))
+            if miss <= MAX_HANDOVER_MISMATCH:
+                left_piece = np.column_stack([left[0][begin:contact + 1], left[1][begin:contact + 1]])
+                left_floor = np.column_stack([left[0][contact + 1:end], left[1][contact + 1:end]])
+                mismatches.append(miss)
+
+    lifted, contact_width = False, float("nan")
+    if right_piece is not None and left_piece is not None:
+        if right_piece[0, 0] < left_piece[-1, 0]:      # the right contact lies left of the left contact
+            lifted = True
+            cut = _cut_crossing(right_piece, left_piece)
+            if cut is not None:                        # the two contact points go back to the floor they lie on
+                right_floor = np.vstack([right_floor, right_piece[:1]])
+                left_floor = np.vstack([left_piece[-1:], left_floor])
+                right_piece, left_piece = cut
+        else:
+            contact_width = float(right_piece[0, 0] - left_piece[-1, 0])
+
+    parts: list[tuple[np.ndarray, np.ndarray, np.ndarray, int]] = []   # (x, z, floor flag, sensor code)
+
+    def take_centre(mask: np.ndarray) -> None:
+        parts.append((centre.x[mask], centre.z[mask], centre.floorMask[mask], SENSOR_CODES["centre"]))
+
+    def take_side(points: np.ndarray, floor: bool, name: str) -> None:
+        parts.append((points[:, 0], points[:, 1], np.full(points.shape[0], floor), SENSOR_CODES[name]))
+
+    if right_piece is not None:
+        take_centre((index < first) & (centre.x > x_right + SIDE_TAKEOVER))
+        take_side(right_floor, True, "right")
+        take_side(right_piece, False, "right")
+    else:
+        take_centre((index < first) | (span & (centre.x > hand_right)))
+    take_centre(span & (centre.x >= hand_left) & (centre.x <= hand_right))
+    if left_piece is not None:
+        take_side(left_piece, False, "left")
+        take_side(left_floor, True, "left")
+        take_centre((index > last) & (centre.x < x_left - SIDE_TAKEOVER))
+    else:
+        take_centre((span & (centre.x < hand_left)) | (index > last))
+    return MergedProfile(
+        x=np.concatenate([part[0] for part in parts]), z=np.concatenate([part[1] for part in parts]),
+        floor=np.concatenate([part[2] for part in parts]).astype(bool),
+        sensor=np.concatenate([np.full(part[0].shape[0], part[3], dtype=np.uint8) for part in parts]),
+        left_used=left_piece is not None, right_used=right_piece is not None, lifted=lifted,
+        contact_width=contact_width, mismatch=max(mismatches) if mismatches else float("nan"))
+
+
+def _nearest_point(x: np.ndarray, z: np.ndarray, point_x: float, point_z: float) -> int:
+    """Index of the point of (x, z) nearest to (point_x, point_z)."""
+    return int(np.argmin((x - point_x) ** 2 + (z - point_z) ** 2))
+
+
+def merge_profiles(centre: list[profileData], sensors: dict[str, SideSensor]) -> list[profileData]:
+    """Merge every profile of a run with its side views; returns NEW profiles (the centre profiles stay as
+    they are).
+
+    Each returned profile is a copy of its centre profile whose `x` / `z` / `floorMask` are the merged cloud
+    (`merge_profile`; `pointSensor` says which sensor a point comes from), with the measures that read the
+    outline taken again on it by the pipeline's own functions — `widthOuter`, the heights, `areaShoelace` — and
+    the one-laser values kept beside them (`areaTopDown`, `widthTopDown`). New per profile: `contactWidth`,
+    `sideViews` (0 to 2 side sensors used), `isLifted`, `mergeMismatch`. Everything else is the centre profile's:
+    whether a profile holds filament is decided by the centre sensor as before (so the segments are the same),
+    `widthFlank` stays the top-down measure (its two marker indices are moved to the nearest merged points),
+    and `areaSimpson` is dropped where a side view is used (it needs one height per x). A profile without a bead
+    keeps the centre's points.
+
+    Args:
+        centre: the run's levelled centre profiles with `floorMask` and the one-laser measures.
+        sensors: its paired and aligned side sensors (`align_side_sensors`); each is paired at its
+            `SideSensor.merge_lag`.
+    """
+    partner = {name: sensor.merge_partner() for name, sensor in sensors.items()}
+    merged_list = []
+    for row, p in enumerate(centre):
+        q = copy.copy(p)   # shares the arrays with the centre profile until they are replaced below
+        q.areaTopDown, q.widthTopDown = p.areaShoelace, p.widthOuter
+        merged = merge_profile(p, *(sensors[name].profile(row, partner[name]) if name in sensors else None
+                                    for name in SIDE_NAMES))
+        if merged is None:
+            q.pointSensor = np.zeros(p.x.shape[0], dtype=np.uint8)
+        else:
+            q.x, q.z, q.floorMask, q.pointSensor = merged.x, merged.z, merged.floor, merged.sensor
+            q.sideViews = float(merged.left_used) + float(merged.right_used)
+            q.isLifted, q.contactWidth, q.mergeMismatch = merged.lifted, merged.contact_width, merged.mismatch
+            if p.widthFlankIdx is not None:   # the flank feet of the top-down width: the nearest merged points
+                q.widthFlankIdx = np.array([_nearest_point(q.x, q.z, float(p.x[i]), float(p.z[i]))
+                                            for i in p.widthFlankIdx])
+        merged_list.append(q)
+    width_from_filament_edges(merged_list)   # -> widthOuter, widthOuterIdx on the merged outline
+    measure_filament_height(merged_list)     # -> heightP95, heightSmooth
+    measure_filament_area(merged_list)       # -> areaShoelace (the outline closed along z = 0), areaSimpson
+    for q in merged_list:
+        if q.sideViews:                      # Simpson's rule needs one height per x: not so under an overhang
+            q.areaSimpson = np.nan
+    return merged_list
+
+
+def merge_summary_lines(merged: list[profileData]) -> list[str]:
+    """What the merge did to a run, as text: how many profiles use both / one / no side view, how many beads are
+    lifted, and how the outline measures changed against the top-down view (medians over the profiles that use
+    both side views). `merged` is the output of `merge_profiles`."""
+    def values(field: str) -> np.ndarray:
+        return np.array([np.nan if getattr(p, field) is None else float(getattr(p, field)) for p in merged])
+
+    views, area, top_down = values("sideViews"), values("areaShoelace"), values("areaTopDown")
+    width, width_top_down, contact = values("widthOuter"), values("widthTopDown"), values("contactWidth")
+    mismatch = values("mergeMismatch")
+    beads = np.isfinite(views)
+    both = views == 2
+    lifted = np.array([bool(p.isLifted) for p in merged])
+    if not beads.any():
+        return ["Merge: no profile with a bead"]
+
+    def median(a: np.ndarray, mask: np.ndarray) -> float:
+        a = a[mask & np.isfinite(a)]
+        return float(np.median(a)) if a.size else float("nan")
+
+    usable = both & (top_down > 0) & np.isfinite(area)
+    count = int(beads.sum())
+    lines = [f"Merge: {count} profiles with a bead — both side views used in {100.0 * both.sum() / count:.1f} %, "
+             f"one in {100.0 * np.sum(views == 1) / count:.1f} %, none in {100.0 * np.sum(views == 0) / count:.1f} %; "
+             f"bead lifted off the floor in {int(lifted.sum())} profiles"]
+    if not both.any():
+        return [*lines, "  no profile uses both side views"]
+    return [
+        *lines,
+        f"  with both side views: merged area {100.0 * median(area / top_down, usable):.1f} % of the top-down area, "
+        f"width {100.0 * median(width / width_top_down, usable):.1f} % of the top-down width, "
+        f"floor contact on {100.0 * median(contact / width, usable):.0f} % of the width",
+        f"  side against centre where the outline changes sensor: "
+        f"{median(mismatch, both) * PROFILE_UNITS_TO_MM:.2f} mm (median), "
+        f"{float(np.nanpercentile(mismatch[both], 95)) * PROFILE_UNITS_TO_MM:.2f} mm (95 % of the profiles below)",
+    ]
