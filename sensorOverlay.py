@@ -26,6 +26,7 @@ UNITS2_TO_MM2 = PROFILE_UNITS_TO_MM ** 2   # area: profile-unit^2 -> mm^2
 VIEWS = ("overlay", "sensor frames")       # one common frame / each sensor's own raw frame
 ZOOMS = ("bead", "full width")
 FRAME_LAGS = (-1, 0, 1)                    # side frame shown with a centre frame: same trigger, or one before / after
+                                           # (moved to hold the merge's frame where that lies further away)
 BEAD_MARGIN_MM = 6.0                       # "bead" zoom: this much floor shown on either side of the run's beads
 HEIGHT_MARGIN_MM = 3.0                     # ... and this much room above the highest bead
 FLOOR_MARGIN_MM = 2.0                      # room shown below z = 0
@@ -47,6 +48,13 @@ def _value(p: profileData, field: str, scale: float = 1.0) -> float:
 def _text(value: float, digits: int) -> str:
     """A number for the title line; a dash where the profile has no such value (e.g. no bead)."""
     return f"{value:.{digits}f}" if np.isfinite(value) else "–"
+
+
+def _frame_choices(merge_lag: int) -> tuple[int, ...]:
+    """The side frames a "frame" radio offers: the usual window (`FRAME_LAGS`), moved just far enough to hold the
+    frame the merge pairs — on a slow belt that frame lies two or more triggers away from the centre's."""
+    shift = merge_lag - int(np.clip(merge_lag, FRAME_LAGS[0], FRAME_LAGS[-1]))
+    return tuple(lag + shift for lag in FRAME_LAGS)
 
 
 def _set_equal_limits(axes: plt.Axes, x0: float, x1: float, y0: float, y1: float) -> None:
@@ -71,8 +79,8 @@ class SensorOverlayPlot:
     (what each sensor delivers before any transform); "zoom" between the bead and the full sensor width; the two
     "frame" radios show a side sensor's frame of the trigger before or after instead of the same trigger — the
     laser lines do not meet the belt at exactly the same place, which shows at ruptures. They start at the frame
-    the merge pairs (`SideSensor.merge_lag`), and the merged outline follows the choice, so its effect on the
-    outline and the area can be seen.
+    the merge pairs (`SideSensor.merge_lag`) and offer its neighbours (`_frame_choices`), and the merged outline
+    follows the choice, so its effect on the outline and the area can be seen.
     """
 
     def __init__(self, profiles: list[profileData], sensors: dict[str, SideSensor],
@@ -84,9 +92,10 @@ class SensorOverlayPlot:
         self._raw = raw
         self._title = title
         self._n = len(profiles)
-        # the frame shown per side sensor: at first the one the merge pairs (kept inside the radio's choices)
-        self._lag = {name: int(np.clip(sensor.merge_lag, FRAME_LAGS[0], FRAME_LAGS[-1]))
-                     for name, sensor in sensors.items()}
+        # the frame shown per side sensor: at first the one the merge pairs; its radio offers that one and
+        # its neighbours
+        self._lag = {name: int(sensor.merge_lag) for name, sensor in sensors.items()}
+        self._lag_choices = {name: _frame_choices(lag) for name, lag in self._lag.items()}
         self._partners = {(name, lag): sensors[name].pairing.lagged(lag) for name, lag in self._lag.items()}
         self._outline_on = True
         self._view, self._zoom = VIEWS[0], ZOOMS[0]
@@ -191,8 +200,9 @@ class SensorOverlayPlot:
         y = 0.82
         for label, options, active, handler in (
                 ("view", VIEWS, 0, self._on_view), ("zoom", ZOOMS, 0, self._on_zoom),
-                *((f"{name} frame", tuple(f"{lag:+d}" if lag else "same trigger" for lag in FRAME_LAGS),
-                   FRAME_LAGS.index(self._lag[name]), self._lag_handler(name)) for name in self._sensors)):
+                *((f"{name} frame", tuple(f"{lag:+d}" if lag else "same trigger" for lag in self._lag_choices[name]),
+                   self._lag_choices[name].index(self._lag[name]), self._lag_handler(name))
+                  for name in self._sensors)):
             height = 0.035 + 0.035 * len(options)
             axes = self.fig.add_axes((0.01, y - height, 0.115, height), frame_on=True)
             axes.set_title(label, fontsize=10)

@@ -28,7 +28,8 @@ sensor selection, PLC columns by name, PLC clock-offset estimate), the shared sp
 printing profiles only), loading several runs as one list (`load_runs`, `ACTIVE_RUNS`; the 2D analysis
 plots take them), the heat-map run switch (every run prebuilt, one shown at a time), and "compare by
 material / run" in the 2D plots. That completes the planned steps for the seven W/C 1.375 runs; still
-ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
+ahead: the analysis of the W/C 2 runs (Exp4, Exp5 and Exp6_2 are processed since 2026-12-12, one laser and
+three-sensor twin; Exp5_2 and Exp6 have no cache yet) and Exp1Weird. Open items found along the way:
 
 - [ ] **Compare views: things left simple.** (a) Speed levels that differ slightly between runs sit
       next to each other on the stepwise axis (0.12 / 0.13 / 0.14 m/s) — the materials were not all run
@@ -58,8 +59,8 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       Since 2026-12-08 the rupturing start speed marks where the zone changes (dashed line + shaded interval), the
       stepwise plot has `filamentShare` (% of the belt covered by filament, per speed level), and
       `FeaturePlcPlot._breaking_share` holds the zone share per level; showing that zone share is still open.
-- [ ] **Three-sensor merge — in progress** (plan of 2026-12-12, one step at a time; see ARCHITECTURE.md §4.1
-      "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`), step 1 (side sensors read, paired by
+- [ ] **Three-sensor merge — the plan of 2026-12-12 is finished; refinements left open** (see
+      ARCHITECTURE.md §4.1 "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`), step 1 (side sensors read, paired by
       frame counter, aligned with one rigid transform per run; 2D cross-section viewer, 3D three-cloud view,
       `--check-sensors`), step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
       the viewer and in a cell with the run's numbers) and the code of step 3 (the three-sensor twin: key
@@ -67,11 +68,12 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       `--compare-setups`), and step 4 (a twin in the preprocessing view: "by sensor" tick; the twin's own
       fields in the heat map and the 2D plots, offered by the cells when a twin is among the runs shown —
       `dataAnalysisSetup.sensor_features`). The seven twins are processed and checked (2026-12-12; numbers in the
-      CHANGELOG). Next, on the user's word: the water/clay 2 runs (Exp4, Exp5: first one-laser
-      processing, then the twins) as the no-undercut test (step 5); then the wrap-up (step 6). Still to be
+      CHANGELOG), step 5 (the water/clay 2 runs Exp4, Exp5, Exp6_2 as the test on beads without undercut:
+      merged area = top-down + 0.4 … 1.1 %; a side sensor dropping out handled) and step 6 (wrap-up; the legacy
+      `profileRegistration.py` moved to `old/`). Still to be
       looked at in a live window (everything was checked off-screen): the viewer, the "by sensor" tick, the
       heat map's "Sensors: merge → values" button and its sub-panel, the dense selector panels of the 2D plots.
-      Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
+      Open points: (a) the underside of a lifted filament end — no sensor sees it (the
       side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
       (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be
       used; default: the top-down outline there, flagged; (c) the frame pairing: the merge takes the
@@ -84,7 +86,15 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       `mergeMismatch` per belt-speed level (stepwise plot, group "Sensors") grows from about 0.05 mm at
       0.07–0.10 m/s to 0.10–0.13 mm at 0.20–0.22 m/s in all seven runs (95 % of the profiles below 0.1 →
       0.3–0.4 mm), while the merged / top-down area ratio has no speed trend — so the gain is less scatter at
-      the hand-over, not another area;
+      the hand-over, not another area. For that lag model: over the eight runs with a twin the measured lag
+      follows `a + b / belt speed` — left about −0.1 … −0.4 frames − 0.06 … 0.09 / v, right about +0.6 frames −
+      0.03 … 0.05 / v (v in m/s; rough, from the 0.04–0.08 m/s runs against the 0.07–0.22 m/s runs). Read as:
+      `a` is the order in which the sensors are triggered (left a little before the centre, right about half a
+      frame after), `b` the distance along the belt between the laser lines as the sensors see them (about
+      0.4–0.5 mm for the left, 0.2–0.3 mm for the right). On a smooth continuous bead the measured lag is not
+      well determined (Exp4, right sensor: −0.74 over the whole capture, −0.20 over the part inside the PLC
+      log — one frame apart after rounding); harmless there, but a lag taken from the model instead of each
+      run's own estimate would be the same for every run;
       (d) the remaining scale difference between the sensors (left 0.2 %, right 0.5 %) is not fitted — a
       fourth fit parameter would remove the small biases on tops and floor; (e) for future campaigns: scan a
       known object (a round bar or a step gauge on the belt) once per day with all three sensors, so the
@@ -103,9 +113,12 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       sees still counts as material — lifted ends, segment heads — and there is more of both once the filament
       ruptures; the belt speed or the pump flow at the higher levels). Expectation (2), it moves towards 100 %:
       **yes, and past it** — whole run 104–112 % → 93.8–101.6 %, typically 96–98 %. Expectation (3), the area
-      shrinks where the top-down view hides most: to be tested with the water/clay 2 runs (Exp4, Exp5: wide,
-      flat beads with hardly any undercut — the merged area should then stay within about 2 % of the top-down
-      one). Background of the expectations: the top-down
+      shrinks where the top-down view hides most: **yes** — on the wide, flat beads of the water/clay 2 runs
+      (hardly any undercut, floor contact on 96–98 % of the width) the merged area is the top-down area
+      + 0.4 % (Exp4), + 0.5 % (Exp5), + 1.1 % (Exp6_2), against −6.5 … −8.5 % on the round beads. And those
+      flat beads read 97.5 % / 97.2 % in the mass balance with ONE laser (Exp4, Exp5; Exp6_2 100.5 %) — the
+      level the round beads reach only with three sensors. Still open from (1): the rise with the belt speed
+      that is left. Background of the expectations: the top-down
       outline ends at 60–67 % of the bead height and everything below is filled
       as a straight column (up to about 11 % too much for an elliptical bead). Not testable there: May Exp1
       (one sensor) reads 86 %; that is not a field-of-view effect (the bead lies inside the field, nothing is

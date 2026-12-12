@@ -80,7 +80,9 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   profile: right sensor from its floor contact up to the hand-over, centre sensor over the middle of the
   bead, left sensor down to its floor contact (a bead whose lower ends cross is **lifted** off the floor; a
   side view that cannot be used keeps the top-down outline). The merged area is about 93 % of the top-down
-  area and still an upper bound (what no sensor sees counts as material). The merged result is the run's
+  area on the round beads of the water/clay 1.375 runs (equal to it within about 1 % on the flat beads of the
+  water/clay 2 runs, which have no undercut) and still an upper bound (what no sensor sees counts as
+  material). The merged result is the run's
   **three-sensor twin**: key `<run>_3L` (`datasetConfig.THREE_SENSOR_SUFFIX`), built by `get_experiment` from
   the run's entry, processed by the same pipeline with the merge as one extra step, stored in its own cache
   `<raw>_processed3.h5` with the same field names (`areaShoelace` / `widthOuter` are then the merged values,

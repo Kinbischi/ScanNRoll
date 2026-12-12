@@ -9,6 +9,44 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 5: the water/clay 2 runs as the test on beads without undercut — Exp4, Exp5 and
+  Exp6_2 processed, one laser and three sensors** (2026-12-12; first caches of these runs, new files only:
+  `<raw>_processed.h5` and `<raw>_processed3.h5`).
+  - **One laser** (never processed before): one continuous bead per run — a single segment, no gap — wide and
+    flat, at 0.04 / 0.06 / 0.08 m/s. Width × height: Exp4 38.5 × 15.1, 29.6 × 12.3, 23.6 × 10.7 mm; Exp5
+    35.2 × 15.6, 27.8 × 12.6, 22.1 × 11.1 mm; Exp6_2 32.6 × 16.5, 25.0 × 13.4, 21.0 × 12.1 mm (18 835 /
+    22 420 / 14 727 profiles). `--check-alignment`: OK for all three — belt stops say 659.08 / 659.06 /
+    659.02 s against the 659.0 s used, the speed steps a nozzle → sensor distance of 0.48–0.52 m.
+  - **Twins**: the rig is where it was in the other runs (side sensors at +46.79 … +46.82° / −46.37 …
+    −46.38° to the centre sensor; bead tops agree within 0.04–0.05 mm, floors 0.04–0.05 mm). Both side views
+    are used on 100 % of the profiles (Exp4, Exp5), no profile is lifted, the floor contact is 96–98 % of the
+    width. **Merged area = 100.4 % (Exp4), 100.5 % (Exp5), 101.1 % (Exp6_2) of the top-down area** (per
+    level +0.3 … +1.4 %) — expected was within about 2 %. `widthOuter` +2.5 / +2.9 / +4.6 % (the side sensors
+    follow the foot of the bead further out), `heightP95` −0.2 %. Identical in both results, as in the other
+    runs: floor fit, `widthFlank`, `isFlat`, `isSegment`, `isContinuousZone`, `segmentLength`, times, machine
+    channels. Mismatch between the sensors 0.06 mm (median), 0.12–0.14 mm (95 %).
+  - **Mass balance**, one laser → twin: Exp4 97.5 → 97.9 % (per level 96.0 / 98.0 / 97.6 → 96.3 / 98.3 /
+    98.2 %), Exp5 97.2 → 97.8 % (96.0 / 98.0 / 97.2 → 96.4 / 98.5 / 98.2 %), Exp6_2 100.5 → 101.6 % (101.8 /
+    97.6 / 102.1 → 102.7 / 98.8 / 103.6 %).
+  - **What it shows**: where the top-down view hides nothing, the merge leaves the area as it is; where the
+    bead is round (the water/clay 1.375 runs) it takes off 6.5–8.5 %. And the two setups meet: a bead without
+    undercut reads 97–98 % in the mass balance with ONE laser (Exp4, Exp5), the round beads read 104–112 %
+    with one laser and 94–102 % with three (five of the seven runs at 96–98 %). So the 7 % were the hidden
+    undercut; what is left below 100 % has another cause (candidates: the pump flow, clay left on the paper).
+  - **A side sensor that drops out** (Exp6_2: the right sensor delivered no frame for 6.7 % of the triggers,
+    most of them between 31.4 and 38.4 s): the merge keeps the top-down outline on that side — `sideViews`
+    reads 1 there (three stretches of 0.55, 4.6 and 0.6 s; visible at once in the feature-vs-time plot), the
+    area stays within 0.3 % of the top-down one, nothing breaks.
+  - **Viewer** (`sensorOverlay`): on these slow runs the merge pairs the left sensor two frames back (−2), which
+    the "frame" radio did not offer — the viewer showed −1 while the merge used −2. The radio now offers the
+    usual three frames moved just far enough to hold the merge's frame (`_frame_choices`: here −2 / −1 / same
+    trigger) and starts on it; for the other runs nothing changes (−1 / same / +1).
+  - **Frame lag on a smooth bead**: measured left −1.67 … −1.73 frames (used −2), right −0.74 / −0.18 / 0.00
+    (used −1 / 0 / 0). The right sensor's value is not well determined here — a bead that barely changes
+    along the belt gives the correlation no edge to lock on (Exp4: −0.74 over the whole capture, −0.20 over
+    the part inside the PLC log) — and it does not matter for such a bead. Together with the other runs the
+    lag follows `a + b / belt speed` (noted in TODO for the later interpolation).
+  - Test: +1 (`tests/test_sensor_merge.py`: the viewer's frame choices on a slow belt). 132 pass.
 - **Three sensors, step 4 (rest): the twin's own fields in the existing plots** (`profile3Dplotting`:
   `SENSOR_FEATURES`, `EXPANDER_GROUPS["mergeValues"]`, colour-bar tick labels for `sideViews` / `isLifted`;
   `dataAnalysisSetup.sensor_features()`; the heat-map, feature-vs-time, stepwise and continuous cells).

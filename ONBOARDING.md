@@ -88,7 +88,7 @@ python profileProcessing.py --check-alignment Exp1Good   # check the PLC time al
 python profileProcessing.py --check-sensors Exp1Good     # check how the side sensors pair and align with the centre sensor
 ```
 The caches you received are ready; you only need to process when the processing code changes or for runs
-without a cache (Exp4–Exp6 and Exp1Weird have none yet). One run takes a few minutes (May Exp1 ~8 min)
+without a cache (Exp5_2, Exp6 and Exp1Weird have none yet). One run takes a few minutes (May Exp1 ~8 min)
 and needs several GB of free RAM — close the browser for long jobs and process one run at a time.
 
 **Plot**: open [dataAnalysis.py](dataAnalysis.py). It is a *cell* workbench: each block starting with
@@ -166,8 +166,10 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
 - **Same rules for all runs:** the registry only holds facts about a recording; every run goes through the
   same code and constants, so runs and materials stay comparable.
 - **Runs set aside:** May Exp2 / Exp3 (water added during the run — chaotic) and Exp1Weird are registered with
-  `use=False` and not evaluated; of May, only Exp1 is used. The Water/Clay 2 runs (Exp4–Exp6) are registered
-  but not processed or analysed yet.
+  `use=False` and not evaluated; of May, only Exp1 is used. Of the Water/Clay 2 runs, Exp4, Exp5 and Exp6_2
+  are processed (one laser and three-sensor twin, since 2026-12-12; a continuous, wide and flat bead at 0.04 /
+  0.06 / 0.08 m/s) — they served as the test of the three-sensor merge on beads without undercut and are not
+  analysed further yet; Exp5_2 and Exp6 are registered but not processed.
 - **Big code changes are checked against real data:** `regressionCheck.py` stores a baseline of the May Exp1
   results, and `regressionCheck.py reprocess <key>` checks that today's code still produces any other run's
   cache (it processes into a temporary file; the cache is not touched); see CLAUDE.md §15.

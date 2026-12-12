@@ -782,6 +782,13 @@ centre sensor's frame and merges the three views into one outline per profile. T
 A remaining scale difference between the sensors (left 0.2 %, right 0.5 %: bead tops read 0.02 / 0.035 mm
 high, floors 0.01 / 0.03 mm low after the fit) is not fitted.
 
+How far the merged area can be trusted was checked from both sides (2026-12-12). On the round beads of the
+water/clay 1.375 runs it is 6.5–8.5 % smaller than the top-down area, and the mass balance moves from
+104–112 % to 94–102 %. On the wide, flat beads of the water/clay 2 runs (Exp4, Exp5, Exp6_2: floor contact on
+96–98 % of the width, nothing hidden) it equals the top-down area within +0.4 … +1.1 %, and their mass
+balance is 97–98 % with one laser already (Exp4, Exp5). A side sensor that delivers no frame (Exp6_2: the
+right one for 6 s) leaves the top-down outline on its side; `sideViews` shows where.
+
 ### 4.2 Acquisition pipeline (`rawProfileUdpCapturing.py`)
 
 ```

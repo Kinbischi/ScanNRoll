@@ -26,7 +26,7 @@ from sensorMerge import (  # noqa: E402
     merge_attributes, merge_profile, merge_profiles, merge_summary_lines, pair_frames, sensor_check_lines,
     side_profiles,
 )
-from sensorOverlay import plot_sensor_overlay  # noqa: E402
+from sensorOverlay import _frame_choices, plot_sensor_overlay  # noqa: E402
 
 FRAME_S = 0.006                 # frame period (167 Hz)
 COUNTER_STEP = 2                # the sensors count their frames in steps of 2
@@ -290,6 +290,25 @@ def test_the_cross_section_viewer_steps_through_the_run(rig) -> None:
     assert len(view._lines["right"].get_xdata()) > 400 and "(-1)" in fig._suptitle.get_text()
     view._on_view("sensor frames")
     assert not view.ax.get_visible() and all(axes.get_visible() for axes in view._raw_axes)
+    plt.close(fig)
+
+
+def test_the_viewer_offers_the_frame_the_merge_pairs_on_a_slow_belt(rig) -> None:
+    # the usual three frames, moved just far enough to hold the merge's frame
+    assert _frame_choices(-1) == _frame_choices(0) == _frame_choices(1) == (-1, 0, 1)
+    assert _frame_choices(-2) == (-2, -1, 0) and _frame_choices(3) == (1, 2, 3)
+    centre, centre_id, centre_arrival, frames = rig
+    sensors = align_side_sensors(centre, centre_id, centre_arrival, frames, (LEFT_SENSOR_IP, RIGHT_SENSOR_IP))
+    sensors["left"].frame_lag = -1.7    # a slow belt: the left sensor sees a cross-section almost two frames early
+    assert sensors["left"].merge_lag == -2
+    fig = plot_sensor_overlay(centre, sensors, title="slow", start=20, show=False)
+    view = fig._sensor_overlay
+    assert view._lag["left"] == -2 and view._lag_choices["left"] == (-2, -1, 0)   # starts at the merge's frame
+    assert view._lag_choices["right"] == (-1, 0, 1)
+    assert "left ok (-2)" in fig._suptitle.get_text()
+    left_radio = view._radios[2]
+    assert [text.get_text() for text in left_radio.labels] == ["-2", "-1", "same trigger"]
+    assert left_radio.value_selected == "-2"
     plt.close(fig)
 
 
