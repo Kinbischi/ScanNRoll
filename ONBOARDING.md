@@ -172,7 +172,7 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
   results, and `regressionCheck.py reprocess <key>` checks that today's code still produces any other run's
   cache (it processes into a temporary file; the cache is not touched); see CLAUDE.md §15.
 - **Not usable away from the rig:** `rawProfileUdpCapturing.py` (live sensor capture) and its QA tools need
-  the sensors on the lab network. `profileRegistration.py` is old, dormant code (superseded by `sensorMerge.py`).
+  the sensors on the lab network. `old/profileRegistration.py` is old, dormant code (superseded by `sensorMerge.py`).
 
 ---
 

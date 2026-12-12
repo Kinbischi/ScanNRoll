@@ -32,4 +32,4 @@ pillow==12.0.0           # text / image overlays
 # or set the FFMPEG environment variable to ffmpeg.exe. Only the video scripts use it.
 
 # ---- Not needed ----
-# scikit-learn: only used by the dormant, currently broken profileRegistration.py (see TODO.md).
+# scikit-learn: only used by the legacy, broken old/profileRegistration.py (superseded by sensorMerge.py).

@@ -91,7 +91,7 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   `dataAnalysisSetup.sensor_features()` to their feature lists (selector group "Sensors"; in the heat map one
   button "merge → values").
 - **Registration** (legacy, dormant) = the old attempt at the same: aligning overlapping left/centre/right
-  profiles in `x` per profile and joining them (`profileRegistration.py`; superseded by `sensorMerge`).
+  profiles in `x` per profile and joining them (`old/profileRegistration.py`; superseded by `sensorMerge`).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full pipeline and module map.
 
@@ -125,10 +125,9 @@ Python/
 ├── VideoEditing/zoomInsert/              # SIDE PROJECT (video editing)  zoom insert + smoother effects for the presentation video (see VideoEditing/README.md; videos + work/ git-ignored)
 ├── VideoEditing/profileArea2D/           # SIDE PROJECT (video editing, separate)  standalone 2D clip: one profile's cross-section area varying without breaking (see its README; videos git-ignored)
 ├── VideoEditing/DigitalTwin/             # SIDE PROJECT (video editing, separate)  3D clip of the printPathFromObj digital twin: defects, layer-by-layer print, profile point clouds (see its README; videos git-ignored)
-├── profileRegistration.py                # LEGACY  alignment/joining per profile (dormant, has .y bug; superseded by sensorMerge.py)
 ├── tests/  pytest.ini                    # pytest suite (synthetic data only) + its config
 ├── HDf5data/  ProfileData/  Pics/        # data & outputs (git-ignored)
-├── old/  RandomOther/  testGIthubCircleSquare/  # scratch / experiments (incl. old entry points)
+├── old/  RandomOther/  testGIthubCircleSquare/  # scratch / experiments (incl. old entry points; old/profileRegistration.py = LEGACY alignment/joining per profile, has the .y bug, superseded by sensorMerge.py)
 └── *.md, requirements.txt, .gitignore    # docs & scaffolding
 ```
 
@@ -239,7 +238,7 @@ Units are roughly hundredths of a millimetre (the comments note "20 = 0.20 mm").
 ## 9. Performance considerations
 
 - Data is numpy arrays; profiles are modest in size. **Do not pre-optimise.**
-- The known hot spot is `registerAndShiftProfiles` (`scipy.optimize.minimize`
+- The known hot spot is `registerAndShiftProfiles` (in `old/profileRegistration.py`; `scipy.optimize.minimize`
   with a KDTree query per profile) — but it's dormant. Don't optimise dormant code.
 - A few loops build arrays with repeated `np.append` (O(n²)); fine for current
   sizes. If you're already rewriting such a loop, prefer preallocation or list +

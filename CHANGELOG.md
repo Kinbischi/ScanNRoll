@@ -366,6 +366,10 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **`profileRegistration.py` moved to `old/`** (2026-12-12, on the user's word; `git mv`, so its history
+  stays). The legacy per-profile alignment / joining code is superseded by `sensorMerge.py`; nothing imports
+  it. It is not fixed (it still reads the `.y` field `profileData` no longer has) — the TODO item about that
+  is closed. The docs name it at its new place.
 - **Piece features (break density, break frequency, filament share): the pooled ◆ is gone, and a level is drawn
   from one belt piece on** (`featurePlcTrends.py`; user decision 2026-12-09).
   - Removed: the pooled value of a level (all breaks / all belt, drawn as a ◆) with `_break_pooled`,

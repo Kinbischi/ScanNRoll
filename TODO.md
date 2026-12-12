@@ -11,13 +11,11 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
 
 ## P1 — Correctness (do before relying on the affected code)
 
-- [ ] **Fix `.y` → `.z` in the registration path.** `profileRegistration.py`
-      (`generateJoinedProfile`, `translateInX`, `registerAndShiftProfiles`) reads a `.y`
-      field that `profileData` no longer has. Dormant today, but will `AttributeError`
-      the instant registration is re-enabled. (The other `.y` users — the CSV loaders and
-      the `dataAnalysis.py` commented block — have since been removed.) Since 2026-12-12 the module is
-      superseded by `sensorMerge.py` (one rigid transform per run instead of a fit per profile): rather than
-      fixing it, move it to `old/` once the three-sensor merge is complete (the user decides).
+- [x] ~~**Fix `.y` → `.z` in the registration path.**~~ Closed without a fix (2026-12-12):
+      `profileRegistration.py` (`generateJoinedProfile`, `translateInX`, `registerAndShiftProfiles`) reads a
+      `.y` field that `profileData` no longer has, but the module is superseded by `sensorMerge.py` (one rigid
+      transform per run instead of a fit per profile) and was moved to `old/` on the user's word. It stays
+      there untouched, for reference.
 - [x] ~~**Resolve the `ProfileData` / `profileData` name collision.**~~ Done — the
       wire-format class in `rawProfileUdpCapturing.py` was renamed to `ProfileDataRaw`. See
       [CHANGELOG.md](CHANGELOG.md).
@@ -268,7 +266,7 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [x] ~~**Remove dead code & unused imports** in the active pipeline.~~ Done — deleted the CSV
       loaders (`loadProfiles`/`plotProfiles`/`groupProfiles`), `find_border_points`, the
       `borderPoints` field, and unused imports; see [CHANGELOG.md](CHANGELOG.md). Remaining
-      (out of scope): dead code in legacy `profileRegistration.py`. The `profilePointsClass.py`
+      (out of scope): dead code in legacy `old/profileRegistration.py`. The `profilePointsClass.py`
       area/max-height block is intentionally kept for later.
 - [ ] **Migrate `print` → `logging`** in `rawProfileUdpCapturing.py` (and elsewhere) with a
       module-level logger.
@@ -305,6 +303,6 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
   smoothing windows).
 - `profile3Dplotting.py`: the height → PyVista-y coordinate mapping is noted as confusing
   (kept as an inline design note).
-- `profileRegistration.py`: "make a class again from this?"; joined-profile logic
-  only handles <20% overhang; point ordering for area calc.
+- `old/profileRegistration.py` (legacy, superseded by `sensorMerge.py`): "make a class again from this?";
+  joined-profile logic only handles <20% overhang; point ordering for area calc.
 - `rawProfileUdpCapturing.py`: NTP time sync strategy undecided; Python-side time sync.
