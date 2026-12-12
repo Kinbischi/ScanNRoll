@@ -57,7 +57,14 @@ This project does not yet use formal version numbers; changes accumulate under
     thinning rates; the shape analysis sorts 126 profiles' segments differently (65 lose their shape values,
     61 gain them). Mass balance from the twin cache: 94.6–97.1 % over the speed levels, whole run 96.3 %
     (one-laser 100.1–105.4 %, 104.2 %).
-  - The twin caches of the seven runs are not written yet (processing is done on the user's word).
+  - **The twin caches**: the seven twins processed on 2026-12-12 (`<raw>_processed3.h5`, 128–215 MB each, no warnings) and
+    each checked against its one-laser cache: same rows; floor fit, `widthFlank`, `isFlat`, `isSegment`,
+    `isContinuousZone`, `segmentLength`, `defectLength`, times and machine channels identical in all seven;
+    `areaShoelace` −6.5 … −8.5 %, `widthOuter` +3.1 … +4.3 %, `segmentVolume` −7.7 … −9.8 %, `heightP95`
+    −0.2 %, `segmentCriticalArea` −4.8 … −7.9 % (medians of the values that differ); both side views on
+    96.0–97.5 % of the bead profiles, 584–1193 lifted profiles per run. Whole-run mass balance, one laser →
+    twin: Exp1Ok 105.9 → 97.4 %, Exp1Good 104.2 → 96.3 %, Exp2Good1 106.1 → 98.1 %, Exp2Good2 112.0 →
+    101.6 %, Exp3Good1 106.6 → 96.4 %, Exp3Good2 106.6 → 96.3 %, Exp3Good3Inverse 104.2 → 93.8 %.
   - Tests: +4 (122): twin key, the merged cloud through the cache incl. `pointSensor` and the merge attributes
     (and a one-laser list written as before), the comparison report, the mass-balance columns.
 - **Three sensors, step 2: the merged outline — one cross-section per profile from the three views**
