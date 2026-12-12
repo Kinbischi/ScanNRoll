@@ -21,6 +21,9 @@ PATH_LAYOUTS = ("snake", "linear")  # plottingClass(path=...) choices
 # Cloud colour per sensor of a three-sensor capture (plot_sensor_clouds): the same red / blue / green as the 2D
 # cross-section viewer (sensorOverlay) and rawProfileViewer.
 SENSOR_CLOUD_COLOURS: dict[str, str] = {"centre": "#d62728", "left": "#1f77b4", "right": "#2ca02c"}
+# `profileData.pointSensor` code of each sensor in a three-sensor twin's merged cloud (as sensorMerge.SENSOR_CODES)
+SENSOR_LAYER_CODES: dict[str, int] = {"centre": 0, "left": 1, "right": 2}
+SENSOR_TINT_LAYER = "by sensor"   # preprocessing view: the tick that colours a twin's points by their sensor
 
 # segmentSection phase codes (set by segmentShape.measure_segment_shape, on KEPT segments only) by display name, in
 # along-segment order; the start ramp and the body->rupture shoulder carry no code ("unclassified").
@@ -37,6 +40,14 @@ FEATURE_DISPLAY = {
     "heightSmooth": ("height", 0.01, "mm"),
     "areaSimpson":      ("area",   1e-4, "mm^2"),
     "areaShoelace":     ("area",   1e-4, "mm^2"),
+    # Three-sensor twin only (sensorMerge.merge_profiles; unset on a one-laser run): the one-laser values kept
+    # beside the merged ones — same colour groups as their merged counterparts — and what the merge adds.
+    "areaTopDown":      ("area",   1e-4, "mm^2"),          # the one-laser areaShoelace of the same profile
+    "widthTopDown":     ("width",  0.01, "mm"),            # the one-laser widthOuter of the same profile
+    "contactWidth":     ("width",  0.01, "mm"),            # width on which the bead touches the floor
+    "sideViews":        ("sideViews", 1.0, ""),            # side sensors the merged outline uses (0, 1 or 2)
+    "isLifted":         ("isLifted", 1.0, ""),             # 1 = the bead does not touch the floor here
+    "mergeMismatch":    ("mergeMismatch", 0.01, "mm"),     # side vs centre where the outline changes sensor
     # segmentVolume: area-unit * distance-unit -> cm^3 (1e-4 mm^2 * 0.01 mm = 1e-6 mm^3 = 1e-9 cm^3), its own
     # colour group. (sliceVolume, the per-profile slab, is a backend-only field — not shown in any plot.)
     "segmentVolume":    ("segmentVolume", 1e-9, "cm^3"),
@@ -223,6 +234,8 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # rupture phase
                  "isNotFlat", "isSegment", "isContinuousZone",  # seg flags -> segFlags parent
                  "segmentShapeStatus", "segmentSection")),                            # debug: sortout / phase
+    # a three-sensor twin's own fields (unset on a one-laser run)
+    ("Sensors", ("areaTopDown", "widthTopDown", "contactWidth", "sideViews", "isLifted", "mergeMismatch")),
     ("PLC", ALL_PLC_COLUMNS),
 )
 
@@ -364,7 +377,7 @@ class plottingClass:
     def plot(self, profiles: list[profileData], plotSubject:str, colour:str, size: int = 5,
              profile_step: int = 1, point_step: int = 1, flat_colour: str | None = None,
              category: str | None = None, spheres: bool = False,
-             section: str | None = None) -> "object | None":
+             section: str | None = None, sensor: int | None = None) -> "object | None":
         """Add one subject to the 3D scene: "profile", "baseline", "zeroBaseline",
         "widthFlankPoints" (slope-peak method, uses `widthFlankIdx`), or "widthOuterPoints" (outer-filament-
         point method, uses `widthOuterIdx`).
@@ -388,6 +401,9 @@ class plottingClass:
         "unclassified" the profiles with no phase code; None draws every profile. Combine with
         category="profile" for that phase's filament points.
 
+        sensor (profiles only): draw only the points a three-sensor twin took from that sensor (their
+        `pointSensor` code: 0 centre, 1 left, 2 right); a profile without `pointSensor` draws nothing then.
+
         Returns the added actor (or a list of actors for the two-colour `flat_colour` case, or None if
         nothing was drawn) so the caller can toggle its visibility, e.g. via `add_layer_toggles`.
         """
@@ -399,7 +415,7 @@ class plottingClass:
                 if flat_colour is None:
                     return self.add_3d_points_to_plot(
                         get_profile_points_for_plot(profiles, profile_step, point_step, category=category,
-                                                    section=section), colour, size)
+                                                    section=section, sensor=sensor), colour, size)
                 actors = [
                     self.add_3d_points_to_plot(
                         get_profile_points_for_plot(profiles, profile_step, point_step, want_flat=False, category=category,
@@ -462,12 +478,14 @@ class plottingClass:
                           other_runs: "tuple[list[tuple], ...] | list[list[tuple]]" = ()) -> None:
         """Add a left-edge checkbox per named layer to show/hide it live (independent multi-select).
 
-        `layers`: list of `(label, actors, colour, initial_on)` or `(label, actors, colour, initial_on, covers)` —
+        `layers`: list of `(label, actors, colour, initial_on[, covers[, tints]])` —
         `actors` is one actor or a list of actors (as returned by `plot`; `None` entries are ignored), `colour`
         tints the label to match the layer, and `initial_on` sets both the checkbox and the actors' initial
         visibility. The optional `covers` (actor or list) are another layer's actors that this layer redraws
         in its own colour (the same points, e.g. a segment phase over its stretch of the filament): they are
         hidden while this layer is shown, since two coincident clouds z-fight (flicker as the camera moves).
+        The optional `tints` are `(actor, colour)` pairs of OTHER layers' actors: while this layer is ticked each
+        of them is drawn in that colour, otherwise in its own — a recolouring in place, with no points of its own.
         Bottom-anchored on the left edge (below the camera-orientation gizmo). Needs a live interactor
         (interactive window only).
 
@@ -479,8 +497,10 @@ class plottingClass:
         self._toggle_buttons = []  # keep the widget refs alive for the lifetime of the plotter
         self._layer_on = [bool(on) for _, _, _, on, *_ in layers]   # per layer: its checkbox state (all runs)
         # per run, per layer: {"actors", "covers"}; read by _apply_layer_visibility
-        self._layer_sets = [[{"actors": _actor_list(actors), "covers": _actor_list(covers[0] if covers else None)}
-                             for _, actors, _, _, *covers in run_layers] for run_layers in (layers, *other_runs)]
+        self._layer_sets = [[{"actors": _actor_list(actors), "covers": _actor_list(more[0] if more else None),
+                              "tints": [(actor, _actor_colour(actor), pv.Color(colour).float_rgb)
+                                        for actor, colour in (more[1] if len(more) > 1 else [])]}
+                             for _, actors, _, _, *more in run_layers] for run_layers in (layers, *other_runs)]
         self._layer_run = 0        # the run whose layers are shown
         for j, (label, _, colour, on, *_) in enumerate(layers):
             y = 12 + (n - 1 - j) * (size + gap)  # first layer highest
@@ -509,6 +529,8 @@ class plottingClass:
             for layer, on in zip(layers, self._layer_on):
                 for a in layer["actors"]:
                     a.SetVisibility(shown and on and id(a) not in covered)
+                for a, own_colour, tint in layer.get("tints", ()):   # recolour in place while the layer is ticked
+                    a.GetProperty().SetColor(*(tint if on else own_colour))
 
     def _show_layer_run(self, index: int) -> None:
         """Show another prebuilt run's layers in place of the current one, keeping the layer checkboxes and the
@@ -553,6 +575,9 @@ class plottingClass:
                                                 bounds=_union_bounds([a.GetBounds() for a in actors])))
         if not layer_sets:
             return  # nothing to draw
+        if not any(layer[5] for layers in layer_sets for layer in layers if layer[0] == SENSOR_TINT_LAYER):
+            # no three-sensor twin among the runs: the view has no "by sensor" tick (as before)
+            layer_sets = [[layer for layer in layers if layer[0] != SENSOR_TINT_LAYER] for layers in layer_sets]
         self._run_index, self._run = 0, self._runs[0]
         self.add_layer_toggles(layer_sets[0], other_runs=layer_sets[1:])
         if len(self._runs) > 1:  # frame the largest run, so no run is cut off when the runs are switched
@@ -569,17 +594,36 @@ class plottingClass:
         shown at start[, actor(s) it replaces while shown]) — drawn on the current print path. Floor + filament
         are on at the start."""
         step = {"profile_step": profile_step, "point_step": point_step}
+        # A three-sensor twin's points know their sensor (`pointSensor`): its floor and filament are then drawn as
+        # one cloud per sensor, so the "by sensor" tick can recolour them in place — no second copy of the points
+        # (a copy per sensor does not fit in memory for one run in full). A one-laser run has one cloud each.
+        twin = any(p.pointSensor is not None for p in processed[:: max(1, len(processed) // 200)])
+        codes: dict = SENSOR_LAYER_CODES if twin else {None: None}
+        tints: list[tuple] = []   # (actor, the colour "by sensor" gives it)
+
+        def clouds(colour: str, **filters) -> list:
+            """The processed points passing `filters`, as one actor per sensor (one in all for a one-laser run)."""
+            actors = []
+            for name, code in codes.items():
+                actor = self.plot(processed, "profile", colour, sensor=code, **filters, **step)
+                if actor is not None:
+                    actors.append(actor)
+                    if name is not None:
+                        tints.append((actor, SENSOR_CLOUD_COLOURS[name]))
+            return actors
+
         # the filament in three parts by segment phase (segmentSection; only shape-analysed segments have one), so
         # each phase layer can recolour its own stretch: while shown, it replaces that green part (overlapping
         # copies would flicker)
-        parts = {section: self.plot(processed, "profile", "green", category="profile", section=section, **step)
+        parts = {section: clouds("green", category="profile", section=section)
                  for section in ("unclassified", "body", "rupture")}
+        floor = clouds("saddlebrown", category="floor")
         return [
             ("raw", self.plot(raw, "profile", "grey", **step), "grey", False),
             ("baseline", self.plot(processed, "baseline", "red"), "red", False),
             ("z=0 ref", self.plot(processed, "zeroBaseline", "yellow"), "yellow", False),
-            ("floor", self.plot(processed, "profile", "saddlebrown", category="floor", **step), "saddlebrown", True),
-            ("filament", list(parts.values()), "green", True),
+            ("floor", floor, "saddlebrown", True),
+            ("filament", [actor for part in parts.values() for actor in part], "green", True),
             # segment phases: shown with "filament" on, the rest (start ramp, shoulder, unanalysed segments) stays
             # green; untick "filament" for the phases alone
             ("body", self.plot(processed, "profile", "royalblue", category="profile", section="body", **step),
@@ -588,6 +632,9 @@ class plottingClass:
              "crimson", False, parts["rupture"]),
             ("width flank", self.plot(processed, "widthFlankPoints", "red", size=15, spheres=True), "red", False),
             ("width outer", self.plot(processed, "widthOuterPoints", "blue", size=15, spheres=True), "blue", False),
+            # no points of its own: while ticked, the floor and filament clouds of a three-sensor twin take their
+            # sensor's colour (centre red, left blue, right green); empty for a one-laser run
+            (SENSOR_TINT_LAYER, None, "dimgrey", False, None, tints),
         ]
 
     def _on_preprocessing_resize(self, *args) -> None:
@@ -1381,7 +1428,8 @@ class plottingClass:
 
 def get_profile_points_for_plot(profiles: list[profileData], profile_step: int = 1,
                                 point_step: int = 1, want_flat: bool | None = None,
-                                category: str | None = None, section: str | None = None) -> list[np.ndarray]:
+                                category: str | None = None, section: str | None = None,
+                                sensor: int | None = None) -> list[np.ndarray]:
     """Build one (N, 3) point array per profile (height goes in the plot's y slot).
 
     Returns one entry per profile so the result stays index-aligned with the print
@@ -1393,7 +1441,9 @@ def get_profile_points_for_plot(profiles: list[profileData], profile_step: int =
     of that category are kept (uses `floorMask`; ignored when it is None). If section is
     "body" or "rupture", only profiles in that segment phase are kept (their
     `segmentSection` code, see SEGMENT_SECTIONS); "unclassified" keeps the profiles with no
-    phase code; None = no such filter.
+    phase code; None = no such filter. If sensor is given, only the points with that `pointSensor`
+    code are kept (a three-sensor twin: 0 centre, 1 left, 2 right); a profile without `pointSensor`
+    contributes nothing.
     """
     if section is not None and section not in (*SEGMENT_SECTIONS, "unclassified"):
         raise ValueError(f"section must be one of {(*SEGMENT_SECTIONS, 'unclassified')}, got {section!r}")
@@ -1404,10 +1454,16 @@ def get_profile_points_for_plot(profiles: list[profileData], profile_step: int =
             include = False
         if section is not None and _SECTION_NAMES.get(profile.segmentSection, "unclassified") != section:
             include = False
+        if sensor is not None and profile.pointSensor is None:
+            include = False
         if include:
             xs, zs = profile.x, profile.z
+            keep = np.ones(xs.shape[0], dtype=bool)
+            if sensor is not None:
+                keep &= profile.pointSensor == sensor
             if category is not None and profile.floorMask is not None:
-                keep = profile.floorMask if category == "floor" else ~profile.floorMask
+                keep &= profile.floorMask if category == "floor" else ~profile.floorMask
+            if not keep.all():
                 xs, zs = xs[keep], zs[keep]
             xs = xs[::point_step]
             zs = zs[::point_step]
@@ -1415,6 +1471,11 @@ def get_profile_points_for_plot(profiles: list[profileData], profile_step: int =
         else:
             points.append(np.empty((0, 3)))
     return points
+
+def _actor_colour(actor: object) -> tuple:
+    """The colour an actor is drawn in (RGB 0-1)."""
+    return tuple(actor.GetProperty().GetColor())  # type: ignore[attr-defined]  (a VTK actor)
+
 
 def _actor_list(actors: object) -> list:
     """One actor, a list of actors, or None (as `plot` may return) -> a list without None entries."""

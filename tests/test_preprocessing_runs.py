@@ -4,7 +4,10 @@ Only the visibility logic is exercised — with stand-in actors and no window, s
 """
 from types import SimpleNamespace
 
-from profile3Dplotting import _PreprocessingRun, plottingClass
+import numpy as np
+
+from profile3Dplotting import _PreprocessingRun, get_profile_points_for_plot, plottingClass
+from profilePointsClass import profileData
 
 
 class _Actor:
@@ -62,3 +65,49 @@ def test_a_layer_replaces_what_it_covers_in_the_run_shown_only() -> None:
     assert _shown(first) == ["body"] and _shown(second) == []
     view._show_layer_run(1)
     assert _shown(first) == [] and _shown(second) == ["body"]
+
+
+# --- a three-sensor twin: points by sensor ---------------------------------------------------------------------
+class _ColouredActor(_Actor):
+    """Stand-in actor that also remembers its colour (as a VTK actor's property does)."""
+
+    def __init__(self, colour: tuple) -> None:
+        super().__init__()
+        self.colour = colour
+
+    def GetProperty(self) -> "_ColouredActor":  # noqa: N802  (VTK's method name)
+        return self
+
+    def SetColor(self, red: float, green: float, blue: float) -> None:  # noqa: N802
+        self.colour = (red, green, blue)
+
+
+def test_the_sensor_tick_recolours_the_points_in_place() -> None:
+    brown, blue = (0.55, 0.27, 0.07), (0.12, 0.47, 0.71)
+    floor = _ColouredActor(brown)
+    view = object.__new__(plottingClass)
+    view._layer_on = [True, False]                      # "floor" shown, "by sensor" not ticked
+    view._layer_sets = [[{"actors": [floor], "covers": [], "tints": []},
+                         {"actors": [], "covers": [], "tints": [(floor, brown, blue)]}]]
+    view._layer_run = 0
+    view._apply_layer_visibility()
+    assert floor.visible and floor.colour == brown
+    view._layer_on[1] = True                            # tick "by sensor": the same actor, in its sensor's colour
+    view._apply_layer_visibility()
+    assert floor.visible and floor.colour == blue
+    view._layer_on[1] = False
+    view._apply_layer_visibility()
+    assert floor.colour == brown
+
+
+def test_points_can_be_drawn_by_their_sensor() -> None:
+    twin = profileData("twin", np.arange(6.0), np.array([0.0, 5.0, 9.0, 9.0, 5.0, 0.0]))
+    twin.floorMask = np.array([True, False, False, False, False, True])
+    twin.pointSensor = np.array([2, 2, 0, 0, 1, 1], dtype=np.uint8)   # right, centre, left along the outline
+    one_laser = profileData("one", np.arange(3.0), np.zeros(3))
+    for code, count in ((0, 2), (1, 2), (2, 2)):
+        drawn = get_profile_points_for_plot([twin, one_laser], sensor=code)
+        assert [len(points) for points in drawn] == [count, 0]        # a one-laser profile has no such points
+    left_filament = get_profile_points_for_plot([twin], category="profile", sensor=1)[0]
+    assert left_filament.tolist() == [[4.0, 5.0, 0.0]]                # sensor and floor / filament apply together
+    assert len(get_profile_points_for_plot([twin])[0]) == 6           # no sensor asked for: every point, as before

@@ -66,9 +66,14 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       `--check-sensors`), step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
       the viewer and in a cell with the run's numbers) and the code of step 3 (the three-sensor twin: key
       `<run>_3L`, the merge as one more pipeline step, its own cache `<raw>_processed3.h5`,
-      `--compare-setups`). Next: process the seven twins and check them (step 3), the twins in the existing
-      plots (step 4: display entries for the new fields, sensor layers in the 3D preprocessing view), and the
-      water/clay 2 runs as the no-undercut test (step 5).
+      `--compare-setups`), and of step 4 the 3D part (a twin in the preprocessing view: "by sensor" tick;
+      display entries for the twin's fields). Next, all on the user's word: (1) process the seven twins
+      (`python profileProcessing.py Exp1Good_3L …`: new files `<raw>_processed3.h5`, 3–4 min each) and check
+      each with `--compare-setups`; (2) put the twin's fields into the cells' default feature lists
+      (`PLC_FEATURES`, `HEATMAP_FEATURES`) — this adds entries to the `regressionCheck.py` baseline (re-save
+      after showing them), and the heat map's left panel has to be checked in a live window with the PLC
+      rows below the new "Sensors" group; (3) the water/clay 2 runs (Exp4, Exp5: first one-laser
+      processing, then the twins) as the no-undercut test (step 5).
       Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
       side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
       (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be

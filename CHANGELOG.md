@@ -9,6 +9,22 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 4 (first part): a twin in the 3D preprocessing view — points coloured by sensor**
+  (`profile3Dplotting`: `plot(..., sensor=)`, `get_profile_points_for_plot(..., sensor=)`, the "by sensor" tick
+  via `add_layer_toggles`' new optional `tints`, `SENSOR_TINT_LAYER`; display entries and the selector group
+  "Sensors" for `areaTopDown`, `widthTopDown`, `contactWidth`, `sideViews`, `isLifted`, `mergeMismatch`). For a
+  three-sensor twin, floor and filament are drawn as one cloud per sensor, and ticking "by sensor" recolours
+  them in place (centre red, left blue, right green) — instantly and without a second copy of the points. A
+  first version with one extra layer per sensor doubled the points and ran out of memory for one run in full;
+  as it is, the twin in full takes what a run took before (16.9 M points, 2.0 GB, built in 13 s), and a view
+  without a twin looks as before (no such tick). Checked off-screen with the Exp1Good twin from a temporary
+  file: alone in full, and thinned next to its one-laser run.
+  - The other existing plots need no change for a twin: the stepwise / continuous / proportionality plots
+    compare it with its one-laser run (by run or by material), the heat map switches between the two with the
+    run buttons, the mass-balance cell prints each run's table with its own area measures.
+  - Not yet: the twin's fields in the cells' default feature lists (`PLC_FEATURES`, `HEATMAP_FEATURES`) — that
+    adds entries to the regression baseline and needs a look at the heat map's left panel in a live window.
+  - Tests: `tests/test_preprocessing_runs.py` +2 (recolouring in place; points by sensor). 124 pass.
 - **Three sensors, step 3: the three-sensor twin — the merged result as a second cache next to the one-laser
   one** (`datasetConfig.THREE_SENSOR_SUFFIX`, `Experiment.three_sensor`, twin keys in `get_experiment`;
   `profileProcessing.merge_side_sensors`, `--compare-setups`; `sensorMerge.compare_setups`,
