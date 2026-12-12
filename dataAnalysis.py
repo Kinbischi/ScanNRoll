@@ -60,6 +60,28 @@ print("\n".join(mass_balance_lines(processed)))
 plot_mass_balance(processed, time_unit="min")
 
 
+# %% Three sensors, 2D — cross-section viewer: the centre (red), left (blue) and right (green) profile of one trigger in ONE frame   (needs a GUI backend)
+# For judging how the side sensors fit onto the centre sensor, profile by profile. Slider or arrow keys step through
+# the run (left / right 1, up / down 10, page up / down 100); a click on the strip below jumps there. "view" switches to
+# each sensor's own raw frame; a "frame" radio shows a side sensor's frame of the trigger before / after.
+# The ACTIVE run (it must be a three-sensor capture); the first call reads its raw file (about 40 s), then it is cached.
+from dataAnalysisSetup import load_sensors, plot_sensor_overlay
+raw, processed, sensors = load_sensors()  # prints how the side sensors pair and align
+plot_sensor_overlay(processed, sensors, raw=raw, title=processed[0].experiment or "")
+
+
+# %% Three sensors, 3D — the three sensors' clouds of ONE run along the belt, a left-edge checkbox per sensor
+# Centre red, left blue, right green, all in the centre sensor's levelled frame: where they see the same surface the
+# clouds coincide, and the side sensors add the flanks of the bead down to the floor.
+# Every SENSOR_VIEW_STEP-th profile is drawn (three clouds are a lot of points); the ACTIVE run, as in the cell above.
+from dataAnalysisSetup import POINT_STEP, SENSOR_VIEW_STEP, VOXEL_SIZE, load_sensors, profile3Dplotting, side_profiles
+raw, processed, sensors = load_sensors()
+pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE, path="snake")
+pl.plot_sensor_clouds(processed, {name: side_profiles(sensor, step=SENSOR_VIEW_STEP) for name, sensor in sensors.items()},
+                      profile_step=SENSOR_VIEW_STEP, point_step=POINT_STEP)
+pl.show()
+
+
 # %% [TUNING — safe to delete] dial the floor/filament split live (shallow copies; pipeline untouched)
 import copy as _copy
 

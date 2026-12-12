@@ -10,6 +10,7 @@ without the point data. This is NOT a processing module — it only wires up the
 """
 import importlib
 import logging
+import math
 import os
 from collections.abc import Iterator
 
@@ -23,6 +24,8 @@ from featureProportion import PROPORTION_SUBJECTS, plot_feature_proportion
 from plcData import ALL_PLC_COLUMNS
 from profileLoading import load_profiles, read_file_attrs
 from profileProcessingAlgorithms import mass_balance_lines, unlevel_profiles
+from sensorMerge import load_aligned_sides, sensor_check_lines, side_profiles
+from sensorOverlay import plot_sensor_overlay
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,9 @@ VOXEL_SIZE = 10    # keep one point per cube of this edge (profile units, 0.01 m
 # holds the raw cloud, the floor and the filament per run — about 0.8 GB per 24 000 profiles drawn in full, too
 # much for all runs at once. A kept profile keeps all its points; one run alone is drawn in full.
 PREPROCESSING_RUNS_STEP = 4
+# 3D three-sensor view (`plot_sensor_clouds`): draw every Nth profile. Three full clouds of one run are about
+# three times the preprocessing view's points; a kept profile keeps its points (thinned by POINT_STEP as usual).
+SENSOR_VIEW_STEP = 3
 
 # Per-segment shape features for the 2D stepwise plot (thinning / rupture; one value per segment)
 # — compared per speed level. The body steadiness values are heat-map-only (see
@@ -77,6 +83,7 @@ HEATMAP_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "ar
 
 _cache: dict = {}  # in-process cache of ONE loaded run (so repeated cell runs don't reload); keyed by "key"
 _run_cache: dict = {}  # the runs of the latest `load_runs` call: (run key, with points?) -> its profile list
+_sensor_cache: dict = {}  # the side sensors of ONE run (`load_sensors`): "key" + "sensors"
 
 
 def _read_run(exp: datasetConfig.Experiment, scalars_only: bool = False) -> "tuple[list, dict]":
@@ -116,6 +123,32 @@ def load(key: str | None = None, force: bool = False) -> "tuple[list, list]":
         _cache.clear()
         _cache.update(key=exp.key, raw=raw, processed=processed)
     return _cache["raw"], _cache["processed"]
+
+
+def load_sensors(key: str | None = None, force: bool = False) -> "tuple[list, list, dict]":
+    """Load one three-sensor run for the sensor views. Returns (raw, processed, sensors).
+
+    `raw` / `processed` are the centre sensor's profiles as `load()` gives them (the one-laser cache and the same
+    profiles before the levelling). `sensors` is `{"left": SideSensor, "right": SideSensor}`: the two side
+    sensors read from the run's raw capture, paired with the centre profiles frame by frame and aligned to
+    them with one rigid transform each (`sensorMerge`). Prints how well they pair and align.
+
+    Reading the raw capture takes about 40 s per run; the result is cached in-process (one run), so re-running a
+    cell is instant. `key` / `force` as in `load()`. Raises ValueError for a single-sensor capture.
+    """
+    raw, processed = load(key, force=force)
+    exp = datasetConfig.get_experiment(key)  # after load(): it has re-read datasetConfig when key is None
+    if exp.side_ips is None or exp.source_ip is None:
+        raise ValueError(f"Run {exp.key} is a single-sensor capture — it has no side sensors to show")
+    if force or _sensor_cache.get("key") != exp.key:
+        attrs = read_file_attrs(exp.processed_file)
+        sensors = load_aligned_sides(exp.raw_file, exp.source_ip, exp.side_ips, processed,
+                                     int(attrs["raw_start"]), int(attrs["raw_end"]))
+        _sensor_cache.clear()
+        _sensor_cache.update(key=exp.key, sensors=sensors,
+                             lines=sensor_check_lines(sensors, math.degrees(float(attrs["level_angle"]))))
+    print(f"Run {exp.key}: side sensors against the centre sensor\n" + "\n".join(_sensor_cache["lines"]))
+    return raw, processed, _sensor_cache["sensors"]
 
 
 def _run_keys(keys: "tuple[str, ...] | list[str] | None") -> "tuple[str, ...]":
@@ -237,6 +270,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
 __all__ = ["load", "load_runs", "iter_runs", "iter_runs_with_raw", "profile3Dplotting", "compare_features",
            "plot_feature_plc_trends", "PREPROCESSING_RUNS_STEP",
+           "load_sensors", "plot_sensor_overlay", "side_profiles", "SENSOR_VIEW_STEP",
            "plot_mass_balance", "mass_balance_lines",
            "plot_feature_proportion", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES", "PROPORTION_SUBJECTS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",

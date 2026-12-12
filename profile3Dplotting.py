@@ -18,6 +18,10 @@ PATH_TURN_RADIUS = 5000.0      # U-turn radius (50 mm)
 PATH_STRAIGHT_LENGTH = 80000   # straight length between U-turns (800 mm)
 PATH_LAYOUTS = ("snake", "linear")  # plottingClass(path=...) choices
 
+# Cloud colour per sensor of a three-sensor capture (plot_sensor_clouds): the same red / blue / green as the 2D
+# cross-section viewer (sensorOverlay) and rawProfileViewer.
+SENSOR_CLOUD_COLOURS: dict[str, str] = {"centre": "#d62728", "left": "#1f77b4", "right": "#2ca02c"}
+
 # segmentSection phase codes (set by segmentShape.measure_segment_shape, on KEPT segments only) by display name, in
 # along-segment order; the start ramp and the body->rupture shoulder carry no code ("unclassified").
 SEGMENT_SECTIONS: dict[str, float] = {"body": _SECTION_BODY, "rupture": _SECTION_RUPTURE}
@@ -590,6 +594,26 @@ class plottingClass:
         """ConfigureEvent handler of the preprocessing view: keep the run buttons at the right window edge."""
         self._reposition_run_selector()
         self.plotter.render()
+
+    def plot_sensor_clouds(self, centre: list[profileData], sides: dict[str, list[profileData]],
+                           profile_step: int = 1, point_step: int = 1) -> None:
+        """The three sensors of ONE run as three clouds along the belt, each in its own colour, with a
+        left-edge checkbox per sensor: the centre sensor's levelled profiles and the two side sensors' points
+        brought into the same frame (`sensorMerge.side_profiles`). Where the sensors see the same surface the
+        clouds coincide; the side sensors add the flanks of the bead down to the floor.
+
+        `centre` lays out the print path (processed profiles, which carry the belt speed); every list in `sides`
+        ({"left": ..., "right": ...}) is index-aligned with it — an empty profile where a side frame is missing.
+        `profile_step` / `point_step` subsample the clouds as in `plot`. Interactive-window only for the
+        checkboxes.
+        """
+        self.pathPoints, self.rotation_matrices = _path_and_rotations(centre, self._straight_length)
+        layers = []
+        for name, profiles in {"centre": centre, **sides}.items():
+            colour = SENSOR_CLOUD_COLOURS.get(name, "grey")
+            actor = self.plot(profiles, "profile", colour, profile_step=profile_step, point_step=point_step)
+            layers.append((name, actor, colour, True))
+        self.add_layer_toggles(layers)
 
     def plot_feature_heatmap(self, profiles: "list[profileData] | None" = None,
                              features: tuple[str, ...] = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace"),

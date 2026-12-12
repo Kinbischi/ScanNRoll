@@ -8,10 +8,16 @@ agreed rule change is followed by a new `save`. A tool, off the pipeline — not
     python regressionCheck.py save              # store the baseline (refuses to replace an existing one)
     python regressionCheck.py save --overwrite  # replace the baseline after an agreed change
     python regressionCheck.py compare           # current cache + plot numbers vs. the baseline
+    python regressionCheck.py reprocess Exp1Good MayExp1   # process again into a temporary file, compare with the cache
 
 The baseline lives next to the cache in the git-ignored data folder: a file copy of the cache
 (`*.baseline.h5`) and the plot numbers (`*.baseline_plots.json`). New datasets / attributes in the current
 cache (e.g. an added field) are reported but allowed; anything present in the baseline must be unchanged.
+
+`reprocess` makes any run's existing cache its own baseline: it runs the pipeline of today's code for the
+named run(s) into a temporary file and compares that file with the run's cache, dataset by dataset. It writes
+nothing in the data folder, so it is the check for "does the code still produce this cache?" — for a run the
+May Exp1 baseline does not cover (e.g. a September run), and without overwriting anything.
 
 The plot numbers are read from the plot classes' internals on purpose (they are the values the plots draw),
 so this file has to follow those classes when they are refactored.
@@ -21,6 +27,7 @@ import json
 import logging
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import matplotlib
@@ -32,7 +39,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from dataAnalysisSetup import PLC_FEATURES  # noqa: E402
-from datasetConfig import PROCESSED_FILE  # noqa: E402
+from datasetConfig import PROCESSED_FILE, get_experiment  # noqa: E402
 from featurePlcTrends import RUN_FEATURES, FeaturePlcPlot  # noqa: E402
 from featureProportion import FeatureProportionPlot  # noqa: E402
 from profileLoading import load_profiles  # noqa: E402
@@ -198,12 +205,48 @@ def compare_baseline() -> int:
     return 0
 
 
+def reprocess_and_compare(keys: list[str]) -> int:
+    """Process each named run again with today's code and compare the result with the run's existing cache.
+
+    The pipeline writes into a temporary folder (removed afterwards); the cache in the data folder is only
+    read. Returns 0 if every run comes out identical, 1 if one differs, 2 if a cache is missing.
+    """
+    from profileProcessing import main as process_run  # here, not at the top: only this action needs the pipeline
+
+    worst = 0
+    for key in keys:
+        exp = get_experiment(key)
+        if not Path(exp.processed_file).exists():
+            logger.error("Run %s has no processed cache to compare with (%s)", key, exp.processed_file)
+            worst = max(worst, 2)
+            continue
+        with tempfile.TemporaryDirectory(prefix="reprocess_check_") as folder:
+            fresh = str(Path(folder) / Path(exp.processed_file).name)
+            process_run(key, out_file=fresh)
+            problems, additions = compare_caches(fresh, exp.processed_file)
+        for line in additions:
+            logger.info("%s: allowed addition — %s", key, line)
+        for line in problems:
+            logger.warning("%s: %s", key, line)
+        if problems:
+            logger.warning("%s: DIFFERENT — today's code does not reproduce the cache (%d difference(s))",
+                           key, len(problems))
+            worst = max(worst, 1)
+        else:
+            logger.info("%s: IDENTICAL — today's code reproduces the existing cache", key)
+    return worst
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Baseline regression check for the May Exp1 processed cache.")
-    parser.add_argument("action", choices=("save", "compare"))
+    parser.add_argument("action", choices=("save", "compare", "reprocess"))
+    parser.add_argument("keys", nargs="*",
+                        help="with `reprocess`: run key(s) from datasetConfig.EXPERIMENTS (default: the ACTIVE run)")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing baseline (with `save`)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.action == "reprocess":
+        return reprocess_and_compare(args.keys or [get_experiment().key])
     return save_baseline(args.overwrite) if args.action == "save" else compare_baseline()
 
 

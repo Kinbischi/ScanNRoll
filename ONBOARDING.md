@@ -65,6 +65,7 @@ videos for `VideoEditing\` (see the READMEs there).
    ```powershell
    pytest                              # all tests pass (synthetic data, ~10 s)
    python regressionCheck.py compare   # the May Exp1 results match the stored baseline -> "IDENTICAL"
+   python regressionCheck.py reprocess Exp1Good   # optional, 2-3 min: today's code reproduces that run's cache -> "IDENTICAL"
    ```
 
 6. **Open the project in VS Code** (*File → Open Folder* → the clone). When asked, choose the `.venv`
@@ -84,6 +85,7 @@ comparing; empty = just `ACTIVE`).
 python profileProcessing.py                 # the ACTIVE run
 python profileProcessing.py Exp4 Exp5       # any registered runs, by key
 python profileProcessing.py --check-alignment Exp1Good   # check the PLC time alignment of a processed run
+python profileProcessing.py --check-sensors Exp1Good     # check how the side sensors pair and align with the centre sensor
 ```
 The caches you received are ready; you only need to process when the processing code changes or for runs
 without a cache (Exp4–Exp6 and Exp1Weird have none yet). One run takes a few minutes (May Exp1 ~8 min)
@@ -146,7 +148,11 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
 
 - **Units:** profile coordinates are in 0.01 mm (`x` across the belt, `z` = height).
 - **Sensors:** the September captures hold three sensors (centre / left / right, IPs .101 / .102 / .103);
-  only the **centre** one is analysed. The May captures are from one sensor.
+  the analysis reads the **centre** one. The two side sensors look at the same laser line from about 46° on
+  either side and see the flanks of the bead down to the floor; `sensorMerge.py` pairs their frames with the
+  centre's (by the sensors' frame counters — their clocks are not reliable between sensors) and aligns them
+  to the centre frame, and two workbench cells show the three together (2D cross-sections, 3D clouds).
+  Merging them into one cross-section is work in progress. The May captures are from one sensor.
 - **Machine log (PLC):** its clock runs ahead of the capture PC's clock; the offset per day (May 564 s,
   September 659 s) and how it was determined are explained in `datasetConfig.py`. The sensor sits ~0.5 m of
   belt behind the nozzle, so every PLC value on a profile is the one from when that material was laid down.
@@ -158,9 +164,10 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
   `use=False` and not evaluated; of May, only Exp1 is used. The Water/Clay 2 runs (Exp4–Exp6) are registered
   but not processed or analysed yet.
 - **Big code changes are checked against real data:** `regressionCheck.py` stores a baseline of the May Exp1
-  results; see CLAUDE.md §15.
+  results, and `regressionCheck.py reprocess <key>` checks that today's code still produces any other run's
+  cache (it processes into a temporary file; the cache is not touched); see CLAUDE.md §15.
 - **Not usable away from the rig:** `rawProfileUdpCapturing.py` (live sensor capture) and its QA tools need
-  the sensors on the lab network. `profileRegistration.py` is old, dormant code.
+  the sensors on the lab network. `profileRegistration.py` is old, dormant code (superseded by `sensorMerge.py`).
 
 ---
 

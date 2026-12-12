@@ -1,6 +1,6 @@
 import numpy as np
 import h5py
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from typing import cast
 
 from profilePointsClass import profileData
@@ -261,5 +261,79 @@ def _load_raw(f: "h5py.File", start: int, end: "int | None",
     return profiles
 
 
+@dataclass
+class SensorFrames:
+    """One sensor's raw frames of a multi-sensor capture, kept compact: the sensor's own integer units
+    (1 unit = 0.01 mm), padded to one matrix — a run's side sensor takes about 60 MB instead of the ~200 MB of a
+    `profileData` list. Frames are in capture order."""
+    ip: str                # the sensor's source IP
+    frame_id: np.ndarray   # [N] int64 — the sensor's own frame counter (`block_id`); pairs the frames of one trigger
+    arrival: np.ndarray    # [N] float64 — capture-PC arrival time (Unix s)
+    lengths: np.ndarray    # [N] int32 — valid points per frame
+    x: np.ndarray          # [N, L] int16 — across-track position, padded with 0
+    z: np.ndarray          # [N, L] uint16 — height, padded with 0
 
+    def __len__(self) -> int:
+        return int(self.frame_id.shape[0])
+
+    def points(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        """The (x, z) points of frame `i` as float arrays, in the sensor's raw frame (profile units)."""
+        n = int(self.lengths[i])
+        return self.x[i, :n].astype(float), self.z[i, :n].astype(float)
+
+
+def _attr_text(value: object) -> str:
+    """An HDF5 string attribute as str (h5py returns bytes or str depending on how it was written)."""
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def load_side_sensors(fileName: str, centre_ip: str, side_ips: tuple[str, ...]
+                      ) -> tuple[np.ndarray, np.ndarray, dict[str, SensorFrames]]:
+    """Read the side sensors of a raw multi-sensor capture, plus what pairs them with the centre sensor.
+
+    One pass over the file. Returns `(centre_frame_id, centre_arrival, frames)`:
+      * `centre_frame_id` / `centre_arrival` — the centre sensor's frame counter and arrival time, one per centre
+        profile in the order `load_profiles(..., source_ip=centre_ip)` loads them (so index = that sequence);
+      * `frames` — `{side ip: SensorFrames}` with each side sensor's points and its own frame counter.
+    The centre sensor's points are not read here (the pipeline loads them with `load_profiles`).
+
+    Raises ValueError if the file is not a raw capture, or holds no profile of the centre or of a side sensor.
+    """
+    side_ips = tuple(side_ips)
+    centre_id: list[int] = []
+    centre_arrival: list[float] = []
+    collected: dict[str, dict[str, list]] = {ip: {"id": [], "arrival": [], "x": [], "z": []} for ip in side_ips}
+    with h5py.File(fileName, "r") as f:
+        if f.attrs.get("layout") == "columnar":
+            raise ValueError(f"{fileName} is a processed cache; the side sensors are read from the raw capture")
+        for name in sorted(name for name in f.keys() if name.startswith("profile_")):  # noqa: SIM118 (h5py typing)
+            group = cast("h5py.Group", f[name])
+            ip = _attr_text(group.attrs.get("source_ip"))
+            if ip == centre_ip:
+                centre_id.append(int(group.attrs["block_id"]))
+                centre_arrival.append(float(group.attrs["arrival_time"]))
+            elif ip in collected and "x" in group and "z" in group:
+                store = collected[ip]
+                store["id"].append(int(group.attrs["block_id"]))
+                store["arrival"].append(float(group.attrs["arrival_time"]))
+                store["x"].append(cast("h5py.Dataset", group["x"])[:])
+                store["z"].append(cast("h5py.Dataset", group["z"])[:])
+    if not centre_id:
+        raise ValueError(f"no profiles from the centre sensor {centre_ip!r} in {fileName}")
+    frames: dict[str, SensorFrames] = {}
+    for ip, store in collected.items():
+        if not store["id"]:
+            raise ValueError(f"no profiles from the side sensor {ip!r} in {fileName}")
+        lengths = np.array([a.shape[0] for a in store["x"]], dtype=np.int32)
+        x = np.zeros((len(lengths), int(lengths.max())), dtype=np.int16)
+        z = np.zeros((len(lengths), int(lengths.max())), dtype=np.uint16)
+        for i, (xi, zi) in enumerate(zip(store["x"], store["z"])):
+            x[i, :xi.shape[0]] = xi
+            z[i, :zi.shape[0]] = zi
+        frames[ip] = SensorFrames(ip=ip, frame_id=np.array(store["id"], dtype=np.int64),
+                                  arrival=np.array(store["arrival"], dtype=float), lengths=lengths, x=x, z=z)
+        store.clear()  # the per-frame arrays are not needed any more
+    print(f"Loaded side sensors from {fileName}: " + ", ".join(f"{ip} {len(fr)} frames" for ip, fr in frames.items())
+          + f" (centre {len(centre_id)})")
+    return np.array(centre_id, dtype=np.int64), np.array(centre_arrival, dtype=float), frames
 

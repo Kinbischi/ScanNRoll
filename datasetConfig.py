@@ -16,8 +16,14 @@ _DATA = "HDf5data/RealExperiments"
 _MAY = f"{_DATA}/ClayAndWater_2026_05_28"
 _SEP = f"{_DATA}/ClayWaterVMAChange_2026_09_30"
 
-# Centre sensor of the three-sensor trio (centre / left / right = .101 / .102 / .103) — the only one analysed.
+# Centre sensor of the three-sensor trio (centre / left / right = .101 / .102 / .103) — the one the one-laser
+# analysis reads.
 CENTRE_SENSOR_IP = "192.168.0.101"
+# The two side sensors: they look at the same laser line from about 46 deg on either side and see the flanks of
+# the bead down to the floor (`sensorMerge`). "Left" / "right" are named by what they see on the centre sensor's
+# x axis: .102 the flank at smaller x, .103 the flank at larger x (measured on the data, 2026-12-12).
+LEFT_SENSOR_IP = "192.168.0.102"
+RIGHT_SENSOR_IP = "192.168.0.103"
 
 # How far the PLC controller's clock runs AHEAD of the capture PC's clock (seconds), per experiment day.
 # Subtracted from the PLC timestamps so the PLC log shares the profiles' `arrivalTime` clock. It is a property
@@ -59,6 +65,7 @@ class Experiment:
     water_clay: float             # water / clay mass ratio of the mix
     vma_pct: float                # viscosity-modifying admixture, % (premixed — not visible in the PLC log)
     source_ip: str | None = None  # sensor to read from a multi-sensor capture; None = single-sensor file (all profiles)
+    side_ips: tuple[str, str] | None = None  # (left, right) side sensors recorded in the same file; None = none
     use: bool = True              # False = registered but set aside (see `note`); loading it together with other runs warns
     note: str = ""                # remarks from the experiment description
 
@@ -80,9 +87,11 @@ class Experiment:
 
 def _sep(key: str, folder: str, raw: str, plc: str, water_clay: float, vma_pct: float,
          use: bool = True, note: str = "") -> Experiment:
-    """A run of the 2026-09-30 campaign (three-sensor capture -> read the centre sensor)."""
+    """A run of the 2026-09-30 campaign (three-sensor capture -> read the centre sensor; the two side sensors
+    are in the same file)."""
     return Experiment(key, f"{_SEP}/{folder}/{raw}", f"{_SEP}/{folder}/{plc}", "2026-09-30",
-                      water_clay, vma_pct, source_ip=CENTRE_SENSOR_IP, use=use, note=note)
+                      water_clay, vma_pct, source_ip=CENTRE_SENSOR_IP,
+                      side_ips=(LEFT_SENSOR_IP, RIGHT_SENSOR_IP), use=use, note=note)
 
 
 _RUNS: tuple[Experiment, ...] = (

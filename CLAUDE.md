@@ -71,8 +71,16 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   broadcast onto every profile of the segment like the volume/length aggregates; `segmentShapeStatus` says why
   a segment was left out (0 = kept). Along-belt windows are in mm, never in profiles (the scan rate and the belt
   speed differ between runs).
-- **Registration** (currently dormant) = aligning overlapping left/centre/right
-  profiles in `x` and joining them into one combined profile.
+- **Three sensors** = the September captures hold, per trigger, a centre profile (top-down) and one from
+  each of two **side sensors** (about 46° to either side, same laser line), which see the flanks of the bead
+  down to the floor — what the top-down view hides. `sensorMerge` pairs the frames of one trigger through the
+  sensors' own frame counters (`pair_frames`; the sensor clocks are not reliable between sensors) and aligns
+  each side sensor with ONE rigid transform per run into the levelled centre frame (`fit_sensor_transform`;
+  never per profile — the mount is rigid). So far for looking at the data only (2D cross-section viewer,
+  3D three-cloud view, `python profileProcessing.py --check-sensors <keys>`); the one-laser analysis and its
+  caches are unchanged, a merged profile is the next step.
+- **Registration** (legacy, dormant) = the old attempt at the same: aligning overlapping left/centre/right
+  profiles in `x` per profile and joining them (`profileRegistration.py`; superseded by `sensorMerge`).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full pipeline and module map.
 
@@ -86,14 +94,16 @@ Python/
 ├── rawProfileCheckCapture.py             # TOOL    capture QA: per-sensor NTP sync + dropped-frame completeness (CLI + warm-up)
 ├── rawProfileViewer.py                   # TOOL    standalone raw-capture 3D viewer (belt-speed slider, coloured by sensor)
 ├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE (one run) + ACTIVE_RUNS (runs loaded together) + per-day PLC clock offset
-├── regressionCheck.py                    # TOOL    baseline check against a real run (May Exp1 cache + plot numbers): save before a big change, compare after every step (§15)
+├── regressionCheck.py                    # TOOL    baseline check against a real run (May Exp1 cache + plot numbers): save before a big change, compare after every step; `reprocess <key>` = rerun any run into a temporary file and compare with its cache (§15)
 ├── profileProcessing.py                  # ACTIVE  process entry point: raw → processed cache
 ├── dataAnalysis.py                       # ACTIVE  plot workbench (# %% cells): cache → 3D plot (raw "before" reconstructed)
 ├── dataAnalysisSetup.py                  # ACTIVE  dataAnalysis workbench setup: imports, config, cached load() (one run) + load_runs() (several runs as one list) (any cell runnable first)
 ├── profilePointsClass.py                 # ACTIVE  profileData dataclass ONLY (pure data model)
 ├── profileProcessingAlgorithms.py        # ACTIVE  processing algorithms (rotate/level/smooth/width/flatness/runs)
 ├── segmentShape.py                       # ACTIVE  per-segment shape features (thinning / rupture)
-├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O)
+├── profileLoading.py                     # ACTIVE  load_profiles/save_profiles (HDF5 columnar-cache I/O) + load_side_sensors (side sensors of a three-sensor capture)
+├── sensorMerge.py                        # ACTIVE  three sensors: pair the frames of one trigger, align each side sensor to the centre frame (one rigid transform per run)
+├── sensorOverlay.py                      # ACTIVE  matplotlib 2D cross-section viewer of the three sensors (centre / left / right overlaid, slider through the run)
 ├── plcData.py                            # ACTIVE  PLC machine-log CSV load + join at the deposition moment (+ the two alignment checks)
 ├── profile3Dplotting.py                  # ACTIVE  PyVista 3D plotting + print-path geometry
 ├── compareGroups.py                      # ACTIVE  groups several runs by material / run (+ fixed colours) for the comparing 2D plots
@@ -104,7 +114,7 @@ Python/
 ├── VideoEditing/zoomInsert/              # SIDE PROJECT (video editing)  zoom insert + smoother effects for the presentation video (see VideoEditing/README.md; videos + work/ git-ignored)
 ├── VideoEditing/profileArea2D/           # SIDE PROJECT (video editing, separate)  standalone 2D clip: one profile's cross-section area varying without breaking (see its README; videos git-ignored)
 ├── VideoEditing/DigitalTwin/             # SIDE PROJECT (video editing, separate)  3D clip of the printPathFromObj digital twin: defects, layer-by-layer print, profile point clouds (see its README; videos git-ignored)
-├── profileRegistration.py                # LEGACY  alignment/joining (dormant, has .y bug)
+├── profileRegistration.py                # LEGACY  alignment/joining per profile (dormant, has .y bug; superseded by sensorMerge.py)
 ├── tests/  pytest.ini                    # pytest suite (synthetic data only) + its config
 ├── HDf5data/  ProfileData/  Pics/        # data & outputs (git-ignored)
 ├── old/  RandomOther/  testGIthubCircleSquare/  # scratch / experiments (incl. old entry points)
@@ -308,7 +318,10 @@ How the record is made depends on what changes. One ready-made example is
 `regressionCheck.py` (`save` before, `compare` after each step; `save --overwrite` after an
 agreed change): it covers the May Exp1 processed cache and the numbers behind the
 stepwise and proportionality plots. Use it when the change can affect those — a clean
-result from it says nothing about anything else. For other parts (the 3D rendering, another
+result from it says nothing about anything else. `python regressionCheck.py reprocess <key> ...` covers
+any other run's cache: it runs today's pipeline for the run into a temporary file and compares that file
+with the run's existing cache, dataset by dataset, writing nothing in the data folder (IDENTICAL = the
+code still produces that cache). For other parts (the 3D rendering, another
 run, a new output) make the equivalent record first, e.g. values or screenshots from real
 data, and extend the script when the check is worth keeping.
 
@@ -338,6 +351,8 @@ python profileProcessing.py                      # the run named by datasetConfi
 python profileProcessing.py Exp1Good Exp1Ok      # any registered run(s), by key
 python profileProcessing.py --estimate-offset Exp1Good   # only estimate a run's PLC clock offset (writes nothing)
 python profileProcessing.py --check-alignment Exp1Good   # check clock offset + nozzle->sensor distance of a processed run
+python profileProcessing.py --check-sensors Exp1Good     # check how the two side sensors pair and align with the centre sensor (writes nothing)
+python regressionCheck.py reprocess Exp1Good             # does today's code still produce this run's cache? (temporary file, cache untouched)
 
 # Run the tests (synthetic data only)
 pytest

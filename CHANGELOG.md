@@ -9,6 +9,55 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 1: the two side sensors are read, paired and aligned — and can be looked at**
+  (new `sensorMerge.py`, `sensorOverlay.py`; `profileLoading.load_side_sensors` + `SensorFrames`;
+  `datasetConfig.LEFT_SENSOR_IP` / `RIGHT_SENSOR_IP` + `Experiment.side_ips`;
+  `python profileProcessing.py --check-sensors <keys>`; `plottingClass.plot_sensor_clouds`;
+  `dataAnalysisSetup.load_sensors`, `SENSOR_VIEW_STEP`; two new cells in `dataAnalysis.py`). The September
+  captures hold, besides the centre sensor, two side sensors (about 46° to either side, same laser line) that
+  see the flanks of the bead down to the floor. Until now they were not read. This step only brings them into
+  the centre sensor's frame and shows them; the one-laser analysis is untouched (no cache written, the centre
+  profiles loaded as before) and no merged profile exists yet.
+  - **Pairing** (`pair_frames`): the frames of one trigger are found through each sensor's own frame counter
+    (`block_id`, +2 per frame). The counter difference between two sensors is one constant over a run (shared by
+    100 % of the frames arriving together, in all seven runs). The sensor clocks are not used: the right
+    sensor's clock drifts by up to 1.3 s within a run (Exp1Ok, Exp1Weird) and jumps by 12 s in Exp2Good2,
+    although `time_synced` is set; arrival times alone fail at every file flush (0.5 % of the frames).
+  - **Alignment** (`fit_sensor_transform`): ONE rigid transform per side sensor and run (rotation + two
+    shifts) into the run's levelled centre frame — start values from the data (side floor line → angle and
+    height; bead caps → sideways shift), then a robust least-squares fit on the floor beside the bead and on
+    the bead top over ~400 profile pairs. Not per profile: the mount is rigid, a per-profile shift scatters by
+    0.1–0.2 mm (1 mm near ruptures), and 0.1 mm of shift changes the merged area by 0.7 %.
+  - **Measured on the seven processed September runs** (`--check-sensors`): frames paired 99.81–100 % (left)
+    and 99.38–100 % (right; 1–227 frames lost per run); angle of the side sensors to the centre SENSOR
+    +46.81…+46.84° (left) and −46.36…−46.38° (right), i.e. the same over the day within 0.04°; shifts
+    +18.96…+19.01 mm / −17.45…−17.83 mm (left) and −19.65…−19.72 mm / −19.77…−19.96 mm (right; sideways /
+    height, in each run's levelled frame); after the transform the sensors agree within 0.044–0.085 mm on the
+    bead tops and 0.032–0.045 mm on the floor (median of the absolute difference). The left sensor sees a
+    cross-section 0.71–0.89 frames before the centre, the right one 0.16–0.41 frames after
+    (`estimate_frame_lag`); this is reported, not yet used.
+  - **Views**: `plot_sensor_overlay` — a 2D cross-section viewer: centre (red), left (blue) and right (green)
+    profile of one trigger in one frame; slider and arrow keys through the run; a strip with the bead height
+    over the run and ticks where a side frame is missing (click to jump); a switch to each sensor's own raw
+    frame; per side sensor a choice of the frame of the trigger before / after. `plot_sensor_clouds` — the
+    three clouds of one run along the belt in the 3D window, a checkbox per sensor (every 3rd profile; built
+    in 3 s, 5.6 M points for Exp1Good). `load_sensors()` reads a run's side sensors once (about 40–50 s) and
+    caches them.
+  - What the side sensors show (read-only study, 2026-12-12): the bead is nearly round and touches the floor
+    on only about 57 % of its width; the top-down `widthOuter` reads about 3–4 % (0.66 mm) low, because the
+    centre sensor loses the last steep bit of each flank; filament ends hang in the air (the side sensors see
+    the floor under the tip); the water/clay 2 runs (Exp4–6) have wide, flat beads with hardly any undercut.
+    No stretch of 0.5 s or more with a blocked side sensor in the seven main runs; Exp6_2 lost the right sensor
+    for 6 s (31–38 s, 7 % of its frames), Exp6 for 0.8 s.
+  - Tests: `tests/test_sensor_merge.py` (13: a synthetic rig — a round bead on a floor, seen from above and
+    from ±46° — for the pairing incl. lost frames and a stalled capture, the fit recovering the mounting, the
+    frame lag, the reader, the two views).
+- **`regressionCheck.py reprocess <key> ...`: any run's cache as its own baseline, without overwriting it**
+  (`reprocess_and_compare`; `profileProcessing.main(key, out_file=…)`). Runs today's pipeline for the named
+  run(s) into a temporary file and compares that file with the run's existing cache, dataset by dataset and
+  attribute by attribute; nothing in the data folder is written. So far only May Exp1 had a baseline; this
+  covers the September runs (three-sensor capture, 13-column PLC log) too. First run, before the three-sensor
+  work touched any code: Exp1Good IDENTICAL, May Exp1 IDENTICAL.
 - **3D preprocessing cell: every run of `ACTIVE_RUNS`, switched with "run" buttons**
   (`profile3Dplotting.plottingClass.plot_preprocessing`, `add_layer_toggles(..., other_runs=…)`,
   `_show_layer_run`; `dataAnalysisSetup.iter_runs_with_raw`, `PREPROCESSING_RUNS_STEP`). Until now the cell

@@ -14,7 +14,7 @@ from plcData import (
     NOZZLE_TO_SENSOR_DISTANCE_M, PlcLog, estimate_nozzle_distance, estimate_plc_offset_error, join_plc_to_profiles,
     load_plc_csv,
 )
-from profileLoading import count_profiles, load_profiles, save_profiles
+from profileLoading import count_profiles, load_profiles, read_file_attrs, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     categorize_floor_points,
@@ -31,7 +31,8 @@ from profileProcessingAlgorithms import (
     width_from_smoothed_slope,
 )
 from segmentShape import measure_segment_shape
- 
+from sensorMerge import load_aligned_sides, sensor_check_lines
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -87,9 +88,15 @@ def process_profiles(profiles: list[profileData]) -> tuple[list[profileData], fl
     return profiles, level_angle, level_offset
 
 
-def main(key: str | None = None) -> None:
-    """Process one registered run (default: datasetConfig.ACTIVE) and write its processed cache."""
+def main(key: str | None = None, out_file: str | None = None) -> None:
+    """Process one registered run (default: datasetConfig.ACTIVE) and write its processed cache.
+
+    `out_file` writes the cache somewhere else than the run's own cache path — used by
+    `regressionCheck.py reprocess`, which processes into a temporary file and compares, so the existing cache
+    is never touched.
+    """
     exp = get_experiment(key)
+    cache_file = exp.processed_file if out_file is None else out_file
 
     # Peek the profile count first (reads no point data) so an out-of-range request fails before the
     # slow full load. For a multi-sensor capture only the run's own sensor is counted and loaded, so
@@ -145,11 +152,11 @@ def main(key: str | None = None) -> None:
                   "nozzle_to_sensor_m": NOZZLE_TO_SENSOR_DISTANCE_M}
     if exp.source_ip is not None:  # single-sensor captures have no sensor selection to record
         provenance["source_ip"] = exp.source_ip
-    save_profiles(profiles, exp.processed_file, kind="processed", source_file=exp.raw_file,
+    save_profiles(profiles, cache_file, kind="processed", source_file=exp.raw_file,
                   raw_start=raw_start, raw_end=raw_end,
                   level_angle=level_angle, level_offset=level_offset, **provenance)
     logger.info("Done: wrote %d processed profiles to %s (raw span [%d:%d])",
-                len(profiles), exp.processed_file, raw_start, raw_end)
+                len(profiles), cache_file, raw_start, raw_end)
 
 
 def _check_plc_offset(profiles: list[profileData], plc: PlcLog, exp: Experiment) -> None:
@@ -228,6 +235,29 @@ def check_alignment(keys: list[str]) -> None:
                    "OK" if ok else "CHECK")
 
 
+def check_sensors(keys: list[str]) -> None:
+    """Check how the two side sensors of each named run pair and align with its centre sensor.
+
+    Per run and side sensor: the share of centre frames that have a side frame of the same trigger, the rigid
+    transform into the centre frame — given as the angle between the two SENSORS (the run's own levelling taken
+    off), which the mount fixes and so must come out the same in every run of a day — how well the two sensors
+    then agree on the bead tops and on the floor, and the frame lag. Reads the one-laser processed caches (with
+    their points) and the raw captures; writes nothing. Run it after recording a new experiment day.
+    """
+    for key in keys:
+        exp = get_experiment(key)
+        if exp.side_ips is None or exp.source_ip is None:
+            logger.info("%s (%s): a single-sensor capture — no side sensors to check", exp.key, exp.day)
+            continue
+        profiles = load_profiles(exp.processed_file)
+        attrs = read_file_attrs(exp.processed_file)
+        sensors = load_aligned_sides(exp.raw_file, exp.source_ip, exp.side_ips, profiles,
+                                     int(attrs["raw_start"]), int(attrs["raw_end"]))
+        level_angle = float(np.degrees(float(attrs["level_angle"])))
+        logger.info("%s (%s): side sensors against the centre sensor (centre levelled by %+.3f deg)\n%s",
+                    exp.key, exp.day, level_angle, "\n".join(sensor_check_lines(sensors, level_angle)))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process raw LIDAR profiles into the processed cache.")
     parser.add_argument("keys", nargs="*", help="run key(s) from datasetConfig.EXPERIMENTS (default: ACTIVE)")
@@ -236,11 +266,16 @@ if __name__ == "__main__":
     parser.add_argument("--check-alignment", action="store_true",
                         help="only check the clock offset and the nozzle->sensor distance of the named, processed "
                              "runs against the data (writes nothing)")
+    parser.add_argument("--check-sensors", action="store_true",
+                        help="only check how the side sensors of the named, processed runs pair and align with "
+                             "the centre sensor (writes nothing)")
     args = parser.parse_args()
     if args.estimate_offset:
         estimate_offsets(args.keys or [get_experiment().key])
     elif args.check_alignment:
         check_alignment(args.keys or [get_experiment().key])
+    elif args.check_sensors:
+        check_sensors(args.keys or [get_experiment().key])
     else:
         for run_key in args.keys or [None]:
             main(run_key)

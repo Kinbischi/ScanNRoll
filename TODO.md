@@ -15,7 +15,9 @@ Priorities: **P1** = correctness / blocks future work · **P2** = maintainabilit
       (`generateJoinedProfile`, `translateInX`, `registerAndShiftProfiles`) reads a `.y`
       field that `profileData` no longer has. Dormant today, but will `AttributeError`
       the instant registration is re-enabled. (The other `.y` users — the CSV loaders and
-      the `dataAnalysis.py` commented block — have since been removed.)
+      the `dataAnalysis.py` commented block — have since been removed.) Since 2026-12-12 the module is
+      superseded by `sensorMerge.py` (one rigid transform per run instead of a fit per profile): rather than
+      fixing it, move it to `old/` once the three-sensor merge is complete (the user decides).
 - [x] ~~**Resolve the `ProfileData` / `profileData` name collision.**~~ Done — the
       wire-format class in `rawProfileUdpCapturing.py` was renamed to `ProfileDataRaw`. See
       [CHANGELOG.md](CHANGELOG.md).
@@ -58,8 +60,28 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       Since 2026-12-08 the rupturing start speed marks where the zone changes (dashed line + shaded interval), the
       stepwise plot has `filamentShare` (% of the belt covered by filament, per speed level), and
       `FeaturePlcPlot._breaking_share` holds the zone share per level; showing that zone share is still open.
+- [ ] **Three-sensor merge — in progress** (plan of 2026-12-12, one step at a time; see ARCHITECTURE.md §4.1
+      "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`) and step 1 (side sensors read, paired by
+      frame counter, aligned with one rigid transform per run; 2D cross-section viewer, 3D three-cloud view,
+      `--check-sensors`). Next: step 2, the merged outline shown in the viewer (right sensor from its floor
+      contact up to the hand-over, centre sensor for the middle of the bead, left sensor down to its floor
+      contact) — then a second cache per run (twin key `<run>_3L`, same fields; the one-laser caches stay
+      untouched), the twins in the existing plots, and the water/clay 2 runs as the no-undercut test.
+      Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
+      side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
+      (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be
+      used; default: the top-down outline there, flagged; (c) whether the left sensor's frame of the trigger
+      before is paired (it sees a cross-section 0.5–0.9 frames early; the right one 0.2–0.5 frames late);
+      (d) the remaining scale difference between the sensors (left 0.2 %, right 0.5 %) is not fitted — a
+      fourth fit parameter would remove the small biases on tops and floor; (e) for future campaigns: scan a
+      known object (a round bar or a step gauge on the belt) once per day with all three sensors, so the
+      alignment and the scale can be checked without a print.
 - [ ] **Three-sensor area: what the mass balance should show** (2026-12-10; test arguments for the later
-      computation with the two side sensors). Add the new area field to `BALANCE_AREA_FIELDS`
+      computation with the two side sensors). First numbers from the read-only study of 2026-12-12 (a
+      prototype, not yet the pipeline): the merged area is 0.92–0.95 of the top-down area; the whole-run
+      balance of the seven September runs goes from 104–112 % to 94–102 %, Exp1Good per speed level from
+      100.1–105.4 % to 94.9–97.2 % — flatter, and near 96–98 %. Exp2Good2 stays high at 0.16 / 0.19 m/s
+      (110 / 115 %), so that is not an area effect. The expectations below stand until the pipeline confirms. Add the new area field to `BALANCE_AREA_FIELDS`
       (`profileProcessingAlgorithms`) and the table shows old and new side by side; `plot_mass_balance` and
       `deposited_volumes` take the field as `area_field`. Expectations, all on the September runs (only they
       have three sensors): (1) the balance becomes the same at every belt speed — today it is 100 % at
@@ -186,10 +208,11 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       "1.3 clay ratio to water" — the direction of that ratio is unconfirmed.
 - [ ] **`regressionCheck.py` covers one run and three plots.** It is kept as the standing baseline check
       for big changes (CLAUDE.md §15), but its baseline is the May Exp1 run only, and it compares the
-      processed cache plus the numbers of the rates, stepwise and proportionality plots. A September run
-      (three sensors, 13-column PLC log) and the heat map are not covered; the heat-map rework was checked
-      with one-off screenshot comparisons. Add a run key argument and a second baseline when the next big
-      change touches those.
+      processed cache plus the numbers of the rates, stepwise and proportionality plots. Since 2026-12-12
+      `regressionCheck.py reprocess <key>` covers the processed CACHE of any run (it reprocesses into a
+      temporary file and compares with the existing cache; Exp1Good and May Exp1 came out IDENTICAL). Still
+      not covered: the plot numbers of a September run and the heat map (the heat-map rework was checked
+      with one-off screenshot comparisons).
 
 ## P2 — Maintainability
 

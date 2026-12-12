@@ -35,8 +35,12 @@ per-segment volume, and segment/defect lengths. (Units: 1 unit ≈ 0.01 mm.)
    heat-map shows one run at a time with a run switch, and the 2D views compare the runs by **material**
    or by **run**.
 
-A separate (currently dormant) *registration* path aligns and joins overlapping
-profiles; see [ARCHITECTURE.md](ARCHITECTURE.md).
+The September captures also hold two **side sensors** (about 46° to either side of the centre sensor), which
+see the flanks of the bead down to the floor. They can be looked at together with the centre sensor — a 2D
+cross-section viewer and a 3D view with one cloud per sensor — after `sensorMerge` has paired the frames of
+each trigger and aligned the side sensors to the centre frame. Merging them into one cross-section is in
+progress; the analysis above still reads the centre sensor only. See [ARCHITECTURE.md](ARCHITECTURE.md).
+(`profileRegistration.py` is the old, dormant attempt at this.)
 
 ---
 
@@ -74,7 +78,8 @@ Every experiment run is registered in `datasetConfig.py`: its raw capture, its P
 material printed, the day and the sensor to read. Each run gets its own processed cache next to its raw
 file. The machine log is joined to each profile at the moment its cross-section left the nozzle (the sensor
 sits 0.5 m of belt downstream); `python profileProcessing.py --check-alignment <run>` checks that alignment
-against the data. Two lines in that file choose what the scripts work on:
+against the data, and `--check-sensors <run>` how the two side sensors of a three-sensor capture pair and
+align with the centre sensor. Two lines in that file choose what the scripts work on:
 
 - `ACTIVE` — the one run processed and plotted by default;
 - `ACTIVE_RUNS` — several runs to look at together (empty = just `ACTIVE`). The heat-map then shows one
