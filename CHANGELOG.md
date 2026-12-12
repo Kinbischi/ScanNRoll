@@ -9,6 +9,48 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 4 (rest): the twin's own fields in the existing plots** (`profile3Dplotting`:
+  `SENSOR_FEATURES`, `EXPANDER_GROUPS["mergeValues"]`, colour-bar tick labels for `sideViews` / `isLifted`;
+  `dataAnalysisSetup.sensor_features()`; the heat-map, feature-vs-time, stepwise and continuous cells).
+  `areaTopDown`, `widthTopDown`, `contactWidth`, `sideViews`, `isLifted` and `mergeMismatch` are offered
+  by the cells **only when a three-sensor twin is among the runs shown** — the cell adds
+  `sensor_features()` to its feature list. So the lists `PLC_FEATURES` / `HEATMAP_FEATURES` stay as they
+  are, a view of one-laser runs offers exactly what it did, and the regression baseline needs no new entries
+  (this replaces the earlier idea of putting the fields into the default lists and re-saving the baseline).
+  - **Heat map**: one button "Sensors: merge → values"; its sub-panel (upper right) lists the six fields, like
+    the body-thinning family. The left panel grows by one row, not six, and still fits the default window.
+    `sideViews` is labelled none / one / both on the colour bar, `isLifted` no / yes. With a one-laser run
+    shown next to a twin, the fields are grey (no value).
+  - **2D plots**: a group "Sensors" in the selector of the stepwise, continuous and feature-vs-time plots. A
+    selector panel that gets too long for its labels is now drawn dense — smaller labels and boxes, and the
+    same label spacing in every group (`_PANEL_DENSE_ROW_PT`); a panel with the usual list is drawn exactly as
+    before. A feature without any value (`areaSimpson` in a twin) reads "no data" in the feature-vs-time
+    legend instead of "nan-nan" (and no longer warns).
+  - **Fix on the way**: a heat-map expander group given only in part (e.g. `features=... + ("contactWidth",)`)
+    listed all its members in the sub-panel, and a click on one that was not given failed; the sub-panel now
+    lists only the members given (`plottingClass._member_shown`).
+  - **Checked** off-screen by running the real cells of `dataAnalysis.py` for Exp1Good in three selections.
+    One-laser alone: the heat map, feature-vs-time, stepwise and continuous pictures are identical pixel
+    for pixel before and after the change. Twin alone and twin next to its one-laser run: the fields are
+    offered (heat map 29 buttons instead of 28; stepwise 28 features instead of 22; continuous 33 instead of
+    27) and drawn. `regressionCheck.py compare`: IDENTICAL, no new entries.
+  - **What the fields show, per belt-speed level** (seven twins, medians; stepwise plot):
+    - Exp1Good, one laser → twin: `areaShoelace` 248.8 → 234.2, 186.7 → 172.7, 212.7 → 198.1, 188.5 → 174.7,
+      186.2 → 171.8, 190.3 → 176.5 mm² (0.07 … 0.22 m/s); `widthOuter` +0.6 … +0.7 mm; `heightP95` −0.03 mm;
+      `widthFlank` identical; `massBalance` 100.1 → 94.6, 105.0 → 96.5, 105.3 → 97.2, 105.5 → 97.1,
+      104.3 → 96.5, 106.9 → 98.3 %.
+    - `contactWidth`: 7.7–11.5 mm, i.e. 49–59 % of the merged width at every level of every run (69 % on the
+      short 0.22 m/s stretch of Exp2Good1).
+    - `mergeMismatch` grows with the belt speed in all seven runs: 0.043–0.053 mm at the slowest level,
+      0.10–0.13 mm at 0.20–0.22 m/s (95 % of the profiles below 0.09–0.11 mm → 0.28–0.41 mm). The merged /
+      top-down area ratio shows no such trend (0.90–0.955 at every level), so the frame pairing does not
+      bias the area; it adds scatter at the hand-over, more at high speed.
+    - `isLifted`: 0 % where the filament is continuous (0.07 m/s), 4–7 % of the bead profiles once it
+      ruptures regularly (the lifted ends; 21 % on the short 0.22 m/s stretch of Exp2Good1); `sideViews`
+      2.00 → 1.88–1.94 on average.
+  - Tests: `tests/test_sensor_features.py` (7): when the cells offer the fields, one heat-map button, a group
+    given in part, the dense panel in both 2D plots (and the usual panel unchanged), the "no data" legend.
+    131 pass.
 - **Three sensors, step 4 (first part): a twin in the 3D preprocessing view — points coloured by sensor**
   (`profile3Dplotting`: `plot(..., sensor=)`, `get_profile_points_for_plot(..., sensor=)`, the "by sensor" tick
   via `add_layer_toggles`' new optional `tints`, `SENSOR_TINT_LAYER`; display entries and the selector group

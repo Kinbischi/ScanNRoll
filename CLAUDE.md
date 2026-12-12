@@ -85,7 +85,11 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   the run's entry, processed by the same pipeline with the merge as one extra step, stored in its own cache
   `<raw>_processed3.h5` with the same field names (`areaShoelace` / `widthOuter` are then the merged values,
   `areaTopDown` / `widthTopDown` the one-laser ones). The one-laser caches are never written by it; a twin key
-  goes wherever a run key goes (`ACTIVE`, `ACTIVE_RUNS`, the command line).
+  goes wherever a run key goes (`ACTIVE`, `ACTIVE_RUNS`, the command line). The fields only a twin carries
+  (`profile3Dplotting.SENSOR_FEATURES`: the two top-down values, `contactWidth`, `sideViews`, `isLifted`,
+  `mergeMismatch`) are offered in the plots only when a twin is among the runs shown — the workbench cells add
+  `dataAnalysisSetup.sensor_features()` to their feature lists (selector group "Sensors"; in the heat map one
+  button "merge → values").
 - **Registration** (legacy, dormant) = the old attempt at the same: aligning overlapping left/centre/right
   profiles in `x` per profile and joining them (`profileRegistration.py`; superseded by `sensorMerge`).
 

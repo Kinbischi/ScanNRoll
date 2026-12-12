@@ -36,6 +36,14 @@ from profileProcessingAlgorithms import (  # the mass balance: volumes per profi
 logger = logging.getLogger(__name__)
 
 _SECONDS_PER = {"s": 1.0, "min": 60.0}  # time_unit -> seconds per unit
+# Selector panel (`_build_selector_panel`). A panel whose rows come out lower than _PANEL_DENSE_ROW_PT is "dense" —
+# e.g. with the six fields of a three-sensor twin added to the list — and its labels would touch. It is then drawn
+# with smaller labels and boxes, and every group gets one share more than it has rows: CheckButtons spreads n labels
+# over n + 1 gaps, so otherwise the labels of a short group sit closer together than those of a long one.
+_PANEL_DENSE_ROW_PT = 13.0                       # row height (points) below which the panel is dense
+_PANEL_LABEL_PT, _PANEL_LABEL_PT_DENSE = 11, 9   # label font size (points): normal / dense
+_PANEL_BOX_DENSE = 55                            # check-box size of a dense panel (points^2; normal: `box_size`)
+_POINTS_PER_INCH = 72.0
 _LITRES_TO_ML = 1e3                     # L -> mL (the surplus panel of the mass-balance plot)
 
 
@@ -236,7 +244,8 @@ class FeatureComparisonPlot:
         """Draw the left selector: a 'smooth' + 'show' CheckButtons pair per category, stacked top-to-
         bottom under bold category headers. Show-boxes are tinted with each curve's colour so the panel
         maps visually to the plot; smooth-boxes stay neutral. Each group's axes height is proportional to
-        its feature count, giving a uniform row height across groups so the two columns stay row-aligned."""
+        its feature count, giving a uniform row height across groups so the two columns stay row-aligned.
+        A panel with so many rows that the labels would touch is drawn dense (see `_PANEL_DENSE_ROW_PT`)."""
         smooth_x, smooth_w = 0.028, 0.030   # left inset (was 0.008 -> clipped); column x + width (fig frac)
         show_x, show_w = 0.080, 0.150       # gap widened so the two column headers no longer collide
         y_top, y_bot = 0.88, 0.10
@@ -246,6 +255,10 @@ class FeatureComparisonPlot:
         n_groups = len(groups)
         avail = (y_top - y_bot) - n_groups * h_head - max(0, n_groups - 1) * gap
         row_h = avail / total_rows if total_rows else avail
+        dense = row_h * self.fig.get_figheight() * _POINTS_PER_INCH < _PANEL_DENSE_ROW_PT
+        if dense:  # one share more per group than it has rows -> the same label spacing in every group
+            row_h = avail / (total_rows + n_groups)
+            box_size = _PANEL_BOX_DENSE
 
         # column headers, one each over the smooth / show box columns (well separated so they don't merge)
         self.fig.text(smooth_x + 0.006, y_top + 0.028, "smooth", fontsize=10, ha="center", color="0.35")
@@ -258,8 +271,8 @@ class FeatureComparisonPlot:
             n = len(feats)
             self.fig.text(smooth_x, top - h_head / 2, name, fontsize=11, fontweight="bold",
                           va="center", ha="left", color="0.2")
-            body_bot = top - h_head - n * row_h
-            body_h = n * row_h
+            body_h = (n + 1 if dense else n) * row_h
+            body_bot = top - h_head - body_h
             smooth_panel = self.fig.add_axes((smooth_x, body_bot, smooth_w, body_h), frame_on=False)
             show_panel = self.fig.add_axes((show_x, body_bot, show_w, body_h), frame_on=False)
             for a in (smooth_panel, show_panel):
@@ -271,7 +284,7 @@ class FeatureComparisonPlot:
             smooth_cb = CheckButtons(smooth_panel, [""] * n, [f in initial_smooth for f in feats],
                                      frame_props={"s": box_size}, check_props={"s": box_size})
             for txt in show_cb.labels:
-                txt.set_fontsize(11)
+                txt.set_fontsize(_PANEL_LABEL_PT_DENSE if dense else _PANEL_LABEL_PT)
             show_cb.on_clicked(self._on_show)
             smooth_cb.on_clicked(self._on_smooth)
             self._show_groups.append((show_cb, feats))
@@ -308,6 +321,8 @@ class FeatureComparisonPlot:
         unit = FEATURE_DISPLAY[f][2]
         suffix = f" {unit}" if unit else ""
         phys = self._all_phys[f]
+        if not np.isfinite(phys).any():  # e.g. areaSimpson of a three-sensor twin (not defined on the merged outline)
+            return f"{f}   no data"
         tmin, tmax = np.nanmin(phys), np.nanmax(phys)
         return f"{f}   scale[{lo:.3g}-{hi:.3g}{suffix}]   true[{tmin:.3g}-{tmax:.3g}]"
 

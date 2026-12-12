@@ -66,13 +66,13 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       `--check-sensors`), step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
       the viewer and in a cell with the run's numbers) and the code of step 3 (the three-sensor twin: key
       `<run>_3L`, the merge as one more pipeline step, its own cache `<raw>_processed3.h5`,
-      `--compare-setups`), and of step 4 the 3D part (a twin in the preprocessing view: "by sensor" tick;
-      display entries for the twin's fields). The seven twins are processed and checked (2026-12-12; numbers in the
-      CHANGELOG). Next, on the user's word: (1) — done; (2) put the twin's fields into the cells' default feature lists
-      (`PLC_FEATURES`, `HEATMAP_FEATURES`) — this adds entries to the `regressionCheck.py` baseline (re-save
-      after showing them), and the heat map's left panel has to be checked in a live window with the PLC
-      rows below the new "Sensors" group; (3) the water/clay 2 runs (Exp4, Exp5: first one-laser
-      processing, then the twins) as the no-undercut test (step 5).
+      `--compare-setups`), and step 4 (a twin in the preprocessing view: "by sensor" tick; the twin's own
+      fields in the heat map and the 2D plots, offered by the cells when a twin is among the runs shown —
+      `dataAnalysisSetup.sensor_features`). The seven twins are processed and checked (2026-12-12; numbers in the
+      CHANGELOG). Next, on the user's word: the water/clay 2 runs (Exp4, Exp5: first one-laser
+      processing, then the twins) as the no-undercut test (step 5); then the wrap-up (step 6). Still to be
+      looked at in a live window (everything was checked off-screen): the viewer, the "by sensor" tick, the
+      heat map's "Sensors: merge → values" button and its sub-panel, the dense selector panels of the 2D plots.
       Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
       side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
       (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be
@@ -82,23 +82,33 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       sensor in particular sits half-way between two frames. To remove the remaining mismatch (0.06 / 0.09 mm
       on the bead top where the cross-section changes), interpolate each side sensor between its two
       neighbouring frames at the fractional lag — in its own raw frame, where a profile is one height per
-      column — with the lag as a function of the belt speed;
+      column — with the lag as a function of the belt speed. How much there is to gain is in the twin caches:
+      `mergeMismatch` per belt-speed level (stepwise plot, group "Sensors") grows from about 0.05 mm at
+      0.07–0.10 m/s to 0.10–0.13 mm at 0.20–0.22 m/s in all seven runs (95 % of the profiles below 0.1 →
+      0.3–0.4 mm), while the merged / top-down area ratio has no speed trend — so the gain is less scatter at
+      the hand-over, not another area;
       (d) the remaining scale difference between the sensors (left 0.2 %, right 0.5 %) is not fitted — a
       fourth fit parameter would remove the small biases on tops and floor; (e) for future campaigns: scan a
       known object (a round bar or a step gauge on the belt) once per day with all three sensors, so the
       alignment and the scale can be checked without a print.
-- [ ] **Three-sensor area: what the mass balance should show** (2026-12-10; test arguments for the later
-      computation with the two side sensors). First numbers from the read-only study of 2026-12-12 (a
-      prototype, not yet the pipeline): the merged area is 0.92–0.95 of the top-down area; the whole-run
-      balance of the seven September runs goes from 104–112 % to 94–102 %, Exp1Good per speed level from
-      100.1–105.4 % to 94.9–97.2 % — flatter, and near 96–98 %. Exp2Good2 stays high at 0.16 / 0.19 m/s
-      (110 / 115 %), so that is not an area effect. The expectations below stand until the pipeline confirms. Add the new area field to `BALANCE_AREA_FIELDS`
-      (`profileProcessingAlgorithms`) and the table shows old and new side by side; `plot_mass_balance` and
-      `deposited_volumes` take the field as `area_field`. Expectations, all on the September runs (only they
-      have three sensors): (1) the balance becomes the same at every belt speed — today it is 100 % at
-      0.07 m/s and 104–110 % above; this does not depend on how well the pump flow (1.03 L/min) is known;
-      (2) it moves towards 100 %, as far as the pump flow can be trusted; (3) the area shrinks most where the
-      top-down view hides most — its outline ends at 60–67 % of the bead height and everything below is filled
+- [ ] **Three-sensor area: what the mass balance should show** (2026-12-10; test arguments for the
+      computation with the two side sensors). **Results from the seven twin caches (2026-12-12)** — a twin's
+      mass-balance table shows the merged area (`areaShoelace`) and the one-laser area (`areaTopDown`) side by
+      side. Expectation (1), the balance becomes the same at every belt speed: **partly**. One laser → twin,
+      over the speed levels with at least 0.5 m of belt: Exp1Ok 104.1–110.4 → 95.4–101.9 %, Exp1Good
+      100.1–105.4 → 94.6–97.1 %, Exp2Good1 100.2–113.5 → 94.4–105.6 %, Exp2Good2 104.3–126.1 → 94.9–114.5 %,
+      Exp3Good1 101.4–111.5 → 94.5–100.5 %, Exp3Good2 100.1–109.6 → 93.2–99.2 %, Exp3Good3Inverse 81.5–113.7 →
+      73.2–102.7 %. The spread gets smaller (Exp1Good 5 → 2.5 points, the Exp3 runs 10 → 6), but a rise with
+      the belt speed stays (Exp3Good1 / Exp3Good2: about 94 % at 0.07–0.10 m/s, 99–100 % at 0.22 m/s), and
+      single levels stay off as before (Exp2Good1 at 0.10, Exp2Good2 at 0.16 / 0.19, Exp3Good3Inverse at 0.11 m/s)
+      — those are not area effects. What is left of the rise is not explained yet (candidates: what no sensor
+      sees still counts as material — lifted ends, segment heads — and there is more of both once the filament
+      ruptures; the belt speed or the pump flow at the higher levels). Expectation (2), it moves towards 100 %:
+      **yes, and past it** — whole run 104–112 % → 93.8–101.6 %, typically 96–98 %. Expectation (3), the area
+      shrinks where the top-down view hides most: to be tested with the water/clay 2 runs (Exp4, Exp5: wide,
+      flat beads with hardly any undercut — the merged area should then stay within about 2 % of the top-down
+      one). Background of the expectations: the top-down
+      outline ends at 60–67 % of the bead height and everything below is filled
       as a straight column (up to about 11 % too much for an elliptical bead). Not testable there: May Exp1
       (one sensor) reads 86 %; that is not a field-of-view effect (the bead lies inside the field, nothing is
       missing, and a top-down view can only over-count) but three long gaps (424 of 958 mL) plus a steady
@@ -116,7 +126,9 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
       by about 30 %. To settle it: collect and weigh the pump output for that mix at this setting.
 - [ ] **Exp2Good2 reads far above the other runs in the mass balance** (seen 2026-12-11): 121 % at 0.16 m/s and
       126 % at 0.19 m/s, whole run 112 %; the other September runs 104–107 %. Not looked into (thicker bead
-      there, the pump, or the levelling of that run?).
+      there, the pump, or the levelling of that run?). With the three-sensor area (2026-12-12) the two levels
+      read 110 % and 114.5 % (whole run 101.6 %): about 11 points lower like every level, the gap to the other
+      levels stays — so not an effect of the hidden undercut.
 - [ ] **Rupturing start speed: the interval is the speed step of the experiments** (2026-12-08). W/C 1.375 VMA 0 %
       has no 0.11 m/s level, so it is only known to lie between 0.10 and 0.12; VMA 0.5 % rests on Exp2Good2
       alone (1.6 m of belt at 0.11 m/s). A narrower interval needs finer steps (0.005 m/s) or a slow ramp between

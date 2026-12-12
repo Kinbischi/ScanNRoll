@@ -183,6 +183,14 @@ MAX_PANEL_COLUMNS = 4       # "panels" layout: up to this many groups in one row
 _MAIN_RECT = (0.26, 0.12, 0.52, 0.80)          # main axes (continuous; stepwise "panels" frame)
 _MAIN_ABOVE_STRIP = (0.26, 0.275, 0.52, 0.645)  # main axes above the count strip (stepwise)
 _STRIP_RECT = (0.26, 0.12, 0.52, 0.12)          # the count strip
+# Selector panels (`_build_grouped_panel`). A panel whose rows come out lower than _PANEL_DENSE_ROW_PT is "dense" —
+# e.g. with the six fields of a three-sensor twin added to the list — and its labels would touch. It is then drawn
+# with smaller labels and boxes, and every group gets one share more than it has rows: CheckButtons spreads n labels
+# over n + 1 gaps, so otherwise the labels of a short group sit closer together than those of a long one.
+_PANEL_DENSE_ROW_PT = 12.0                      # row height (points) below which a panel is dense
+_PANEL_LABEL_PT, _PANEL_LABEL_PT_DENSE = 9, 8   # label font size (points): normal / dense
+_PANEL_BOX_DENSE = 40                           # check-box size of a dense panel (points^2; normal: `box_size`)
+_POINTS_PER_INCH = 72.0
 _COUNT_COLOUR = "0.45"      # strip bar colour when one thing is counted (several: the line / group colours)
 _COUNT_BAR_SPAN = 0.8       # share of the narrowest level gap that one level's bars fill together
 _COUNT_AXIS_FLOOR = 0.7     # bottom of the strip's log count axis (just under 1, so a count of 1 shows as a bar)
@@ -706,7 +714,8 @@ class FeaturePlcPlot:
         """Draw a category-grouped CheckButtons panel inside `region` (x, y, w, h in figure fractions):
         one CheckButtons per non-empty SELECTOR_CATEGORIES group under a bold header. Returns
         `[(CheckButtons, [keys]), ...]`; multi- vs single-select is enforced by `on_click`. Row height is
-        uniform across groups (each group's axes height ∝ its key count)."""
+        uniform across groups (each group's axes height ∝ its key count). A panel with so many rows that the
+        labels would touch is drawn dense (see `_PANEL_DENSE_ROW_PT`)."""
         groups = group_by_category(keys)
         rx, ry, rw, rh = region
         self.fig.text(rx, ry + rh + 0.012, title, fontsize=11, ha="left", fontweight="bold")
@@ -715,19 +724,24 @@ class FeaturePlcPlot:
         h_head, gap = 0.024, 0.012
         avail = rh - n_groups * h_head - max(0, n_groups - 1) * gap
         row_h = avail / total_rows if total_rows else avail
+        dense = row_h * self.fig.get_figheight() * _POINTS_PER_INCH < _PANEL_DENSE_ROW_PT
+        if dense:  # one share more per group than it has rows -> the same label spacing in every group
+            row_h = avail / (total_rows + n_groups)
+            box_size = _PANEL_BOX_DENSE
         out: list[tuple[CheckButtons, list[str]]] = []
         top = ry + rh
         for name, gkeys in groups:
             n = len(gkeys)
             self.fig.text(rx, top - h_head / 2, name, fontsize=10, fontweight="bold",
                           va="center", ha="left", color="0.2")
-            body_bot = top - h_head - n * row_h
-            panel = self.fig.add_axes((rx, body_bot, rw, n * row_h), frame_on=False)
+            body_h = (n + 1 if dense else n) * row_h
+            body_bot = top - h_head - body_h
+            panel = self.fig.add_axes((rx, body_bot, rw, body_h), frame_on=False)
             panel.set_xticks([]); panel.set_yticks([])
             cb = CheckButtons(panel, list(gkeys), [states.get(k, False) for k in gkeys],
                               frame_props={"s": box_size}, check_props={"s": box_size})
             for txt in cb.labels:
-                txt.set_fontsize(9)
+                txt.set_fontsize(_PANEL_LABEL_PT_DENSE if dense else _PANEL_LABEL_PT)
             cb.on_clicked(on_click)
             out.append((cb, list(gkeys)))
             top = body_bot - gap

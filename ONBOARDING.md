@@ -155,7 +155,9 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
   it (2D cross-sections with the merged outline, 3D clouds, the run's numbers). The merged result is stored
   as the run's **three-sensor twin**: key `<run>_3L` (e.g. `Exp1Good_3L`), processed with
   `python profileProcessing.py Exp1Good_3L` into its own cache `<raw>_processed3.h5`; the one-laser cache
-  stays as it is, and a twin key works wherever a run key does. The May captures are from one sensor.
+  stays as it is, and a twin key works wherever a run key does. With a twin among the runs shown, the plots
+  offer its own values too (selector group "Sensors"; in the heat map the button "merge → values"). The May
+  captures are from one sensor.
 - **Machine log (PLC):** its clock runs ahead of the capture PC's clock; the offset per day (May 564 s,
   September 659 s) and how it was determined are explained in `datasetConfig.py`. The sensor sits ~0.5 m of
   belt behind the nozzle, so every PLC value on a profile is the one from when that material was laid down.

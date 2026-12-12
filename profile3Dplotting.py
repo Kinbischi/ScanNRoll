@@ -30,6 +30,13 @@ SENSOR_TINT_LAYER = "by sensor"   # preprocessing view: the tick that colours a 
 SEGMENT_SECTIONS: dict[str, float] = {"body": _SECTION_BODY, "rupture": _SECTION_RUPTURE}
 _SECTION_NAMES: dict[float | None, str] = {code: name for name, code in SEGMENT_SECTIONS.items()}  # code -> name (None / NaN: unclassified)
 
+# The fields only a three-sensor twin carries (`sensorMerge.merge_profiles`; unset on a one-laser run): the
+# one-laser values kept beside the merged ones, then what the merge adds. One list for every plot: the "Sensors"
+# selector category, the heat map's `mergeValues` button, and what the workbench cells add to their feature lists
+# when a twin is among the runs shown (`dataAnalysisSetup.sensor_features`).
+SENSOR_FEATURES: tuple[str, ...] = ("areaTopDown", "widthTopDown", "contactWidth", "sideViews", "isLifted",
+                                    "mergeMismatch")
+
 # Heat-map feature display: feature -> (group, unit factor, unit label). 1 profile unit = 0.01 mm,
 # so lengths scale to mm and areas to mm^2. Features sharing a group share one colour range (clim),
 # so paired measures are directly comparable; grouping also sets the button order.
@@ -134,8 +141,9 @@ _MAX_CATEGORIES = max(len(v) for v in CATEGORICAL_FEATURES.values())
 # through ramp values between the levels); the distinct values of the run shown (on/off or constant channels),
 # when there are at most _MAX_VALUE_TICKS of them — otherwise the bar keeps its numeric ticks.
 _TICK_LABELS: dict[str, dict[float, str]] = {
-    **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isContinuousZone")},
+    **{flag: {0.0: "no", 1.0: "yes"} for flag in ("isNotFlat", "isSegment", "isContinuousZone", "isLifted")},
     "segmentSection": {code: name for name, code in SEGMENT_SECTIONS.items()},  # head / body / rupture
+    "sideViews": {0.0: "none", 1.0: "one", 2.0: "both"},   # side sensors the merged outline uses
 }
 _TICK_LEVEL_FEATURES = frozenset({"rollerbandSpeed", "drawRatio"})
 _TICK_VALUE_FEATURES = frozenset({"mortarPumpFlow", "printHeadMixxingSpeed",
@@ -174,16 +182,19 @@ def _feature_pointset(feature: str) -> "str | None":
 # normal gradient feature — same green/grey button style and its own colour scale — NOT the categorical
 # grey-out panel (which stays exclusive to segmentShapeStatus, the only CATEGORICAL_FEATURES member; that
 # path rebuilds a mask on every toggle and is laggier). The members are ordinary features elsewhere: the 2D
-# plots list them individually under Segment (they are in SELECTOR_CATEGORIES); only the 3D heat-map selector
-# collapses each group to its parent button. Member order here sets the sub-panel's top-to-bottom order.
+# plots list them individually under their category (Segment / Sensors; they are in SELECTOR_CATEGORIES); only
+# the 3D heat-map selector collapses each group to its parent button. Member order here sets the sub-panel's
+# top-to-bottom order.
 EXPANDER_GROUPS: dict[str, tuple[str, ...]] = {
     "bodyThinning": ("segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                      "segmentBodyAreaSteadiness", "segmentBodyWidthSteadiness", "segmentBodyHeightSteadiness"),
     "segFlags": ("isNotFlat", "isSegment", "isContinuousZone"),
+    "mergeValues": SENSOR_FEATURES,   # a three-sensor twin's own fields: one button instead of six rows
 }
 _MEMBER_TO_PARENT = {m: p for p, members in EXPANDER_GROUPS.items() for m in members}
 _MAX_MEMBERS = max(len(v) for v in EXPANDER_GROUPS.values())
-# Short sub-panel button labels (member -> label); the parent button itself carries the group name.
+# Short sub-panel button labels (member -> label; a member without one shows its own name, as the three-sensor
+# fields do); the parent button itself carries the group name.
 _MEMBER_LABEL = {
     "segmentBodyAreaThinning": "areaThinning", "segmentBodyWidthThinning": "widthThinning",
     "segmentBodyHeightThinning": "heightThinning", "segmentBodyAreaSteadiness": "areaSteadiness",
@@ -225,7 +236,8 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Geometry", ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace")),
     # NOTE the body-thinning members and the 0/1 flags are listed here individually (so the 2D plots group
     # them under Segment), but the 3D heat-map selector collapses each EXPANDER_GROUP to a single parent
-    # button (bodyThinning / segFlags) via `_selector_tokens`. Member ORDER here places the parent button.
+    # button (bodyThinning / segFlags / mergeValues) via `_selector_tokens`. Member ORDER here places the parent
+    # button.
     ("Segment", ("segmentVolume", "segmentLength", "defectLength",                    # run aggregates (top row)
                  "breakDensity", "breakFrequency", "filamentShare", "massBalance",     # per belt piece (stepwise only)
                  "massBalanceTotal",                                                   # per run and level (stepwise only)
@@ -234,8 +246,9 @@ SELECTOR_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength",  # rupture phase
                  "isNotFlat", "isSegment", "isContinuousZone",  # seg flags -> segFlags parent
                  "segmentShapeStatus", "segmentSection")),                            # debug: sortout / phase
-    # a three-sensor twin's own fields (unset on a one-laser run)
-    ("Sensors", ("areaTopDown", "widthTopDown", "contactWidth", "sideViews", "isLifted", "mergeMismatch")),
+    # a three-sensor twin's own fields (unset on a one-laser run); in the 3D heat-map selector they sit behind
+    # the `mergeValues` parent button
+    ("Sensors", SENSOR_FEATURES),
     ("PLC", ALL_PLC_COLUMNS),
 )
 
@@ -252,6 +265,7 @@ FEATURE_UI: dict[str, tuple[str, str]] = {
     "segmentCriticalWidth":     ("rupture", "critWidth"),  # outer width at the same rupture profile
     "segmentRuptureLength":     ("rupture", "length"),     # (did it rupture at all? -> `sortout`, status 6)
     "segFlags":                 ("debug", "segFlags"),    # parent token -> expands to notFlat/isSeg/contZone
+    "mergeValues":              ("merge", "values"),      # parent token -> expands to the three-sensor twin's fields
     "segmentShapeStatus":       ("debug", "sortout"),     # per-segment sort-out reason (0-6)
     "segmentSection":           ("debug", "phase"),       # per-profile phase code (1/2/3)
 }
@@ -694,7 +708,8 @@ class plottingClass:
         drawn, so the displayed points change (filament-only ↔ all) while the camera is kept. NaN feature
         values render in the NaN colour. Interactive-window only (buttons need a live VTK interactor).
 
-        Some features are grouped behind an EXPANDER_GROUPS parent button (bodyThinning / segFlags): the
+        Some features are grouped behind an EXPANDER_GROUPS parent button (bodyThinning / segFlags, and
+        mergeValues for the fields of a three-sensor twin): the
         parent sits in the left panel and, when active, reveals its members as a plain-gradient radio
         sub-panel at the bottom-centre (`_add_member_selector`).
         """
@@ -707,7 +722,7 @@ class plottingClass:
         self._add_scale_selector()
         self._add_run_selector()       # run radio (only when several runs were built)
         self._add_category_selector()  # categorical grey-out checkboxes (shown only for a categorical feature)
-        self._add_member_selector()    # expander sub-panel (shown only for a bodyThinning/segFlags member)
+        self._add_member_selector()    # expander sub-panel (shown only for a member of an EXPANDER_GROUPS group)
 
     def _build_feature_cloud(self, runs: "Iterable[list[profileData]]", features: tuple[str, ...],
                              initial: str, cmap: str, point_size: int,
@@ -1111,7 +1126,7 @@ class plottingClass:
         # rows top-to-bottom: a header per category, then feature rows as (row_label_or_None, [(feature, label), …])
         rows: list[tuple] = []
         for name, members in (*SELECTOR_CATEGORIES, ("Other", other)):
-            # collapse any expander-group members to their single parent token (bodyThinning / segFlags)
+            # collapse any expander-group members to their single parent token (bodyThinning / segFlags / mergeValues)
             feats = _selector_tokens([f for f in members if f in self._feature_names])
             if not feats:
                 continue
@@ -1188,15 +1203,21 @@ class plottingClass:
             self._set_feature(feature)
         return callback
 
+    def _member_shown(self, member: str) -> bool:
+        """Can this expander-group member be shown: it is among the features given and its cloud was built.
+        (A group may be given in part, e.g. one field of a three-sensor twin.)"""
+        return member in self._feature_pointset and self._feature_pointset[member] in self._clouds
+
     def _make_parent_callback(self, parent: str):
         """Build the click callback for an expander parent button: activate the group's current member (the
-        last one picked, else the first), which reveals the member sub-panel at the bottom-centre."""
+        last one picked, else the first that can be shown), which reveals the member sub-panel at the
+        bottom-centre."""
         def callback(state: bool) -> None:
             member = self._group_current.get(parent) or EXPANDER_GROUPS[parent][0]
-            if self._feature_pointset.get(member) not in self._clouds:  # its cloud is empty -> first built member
-                member = next((m for m in EXPANDER_GROUPS[parent]
-                               if self._feature_pointset.get(m) in self._clouds), member)
-            self._set_feature(member)
+            if not self._member_shown(member):  # not given, or its cloud is empty -> the first member that is
+                member = next((m for m in EXPANDER_GROUPS[parent] if self._member_shown(m)), member)
+            if member in self._feature_pointset:  # (a member that was not given cannot be made the feature)
+                self._set_feature(member)
         return callback
 
     def _add_scale_selector(self, size: int = 26, gap: int = 8) -> None:
@@ -1341,7 +1362,7 @@ class plottingClass:
             self._show_category_panel(self._active_feature)
             self._set_cat_mask()
 
-    # --- expander sub-panel (bottom-centre; a plain-gradient radio, shown only for a bodyThinning/segFlags
+    # --- expander sub-panel (bottom-centre; a plain-gradient radio, shown only for an EXPANDER_GROUPS
     #     member — the members render exactly like a normal left-panel feature, unlike the categorical panel) -
     def _add_member_selector(self, size: int = 26) -> None:
         """Create the reusable pool of expander sub-panel radio buttons (bottom-centre, up to `_MAX_MEMBERS`).
@@ -1366,11 +1387,12 @@ class plottingClass:
     def _show_member_panel(self, feature: str) -> None:
         """Assign the active member's parent-group features to the sub-panel slots: position + label the first
         N at the upper-right (top-anchored, first member highest) with the active one selected (radio),
-        parking the rest off-screen. No-op until the pool exists. Members with no built cloud are skipped."""
+        parking the rest off-screen. No-op until the pool exists. Members that were not given or have no built
+        cloud are skipped (`_member_shown`)."""
         if not self._sub_buttons:
             return
         parent = _MEMBER_TO_PARENT[feature]
-        members = [m for m in EXPANDER_GROUPS[parent] if self._feature_pointset.get(m) in self._clouds]
+        members = [m for m in EXPANDER_GROUPS[parent] if self._member_shown(m)]
         n, x, size, top_y = len(members), self._side_panel_x(), self._member_size, self._side_panel_top_y()
         for j, (btn, lbl) in enumerate(zip(self._sub_buttons, self._sub_labels)):
             if j < n:

@@ -61,6 +61,7 @@ SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning",
 
 # y-features for the stepwise feature-vs-PLC cell (+ the derived pipePressureDifference, per level).
 # Both width measures (flank/outer) and both heights (p95/smooth) are included, as in the heat map / other 2D plots.
+# (The fields of a three-sensor twin are not listed here: the cells add `sensor_features()` when a twin is shown.)
 PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
                 "segmentVolume", "segmentLength", "defectLength",
                 "breakDensity", "breakFrequency",  # per ~1 m belt piece; frequency likely temporary
@@ -170,6 +171,23 @@ def _run_keys(keys: "tuple[str, ...] | list[str] | None") -> "tuple[str, ...]":
     return keys
 
 
+def sensor_features(keys: "tuple[str, ...] | list[str] | None" = None) -> "tuple[str, ...]":
+    """The fields only a three-sensor twin carries (`profile3Dplotting.SENSOR_FEATURES`: the top-down area and
+    width, the floor-contact width, the side views used, lifted, the mismatch between the sensors) when a twin
+    is among the runs shown — else nothing.
+
+    The cells add this to their feature lists, so the fields are offered exactly when a run has them: a view of
+    one-laser runs keeps its lists as they are, and with a twin next to a one-laser run the fields are offered
+    and simply stay empty for the one-laser run.
+
+    Args:
+        keys: run keys as for `load_runs` / `iter_runs`. Default: `datasetConfig.ACTIVE_RUNS`, or just the
+            `ACTIVE` run when that is empty.
+    """
+    twin_shown = any(datasetConfig.get_experiment(key).three_sensor for key in _run_keys(keys))
+    return profile3Dplotting.SENSOR_FEATURES if twin_shown else ()
+
+
 def iter_runs(keys: "tuple[str, ...] | list[str] | None" = None) -> "Iterator[list]":
     """Yield the runs one at a time, each as its own tagged list of processed profiles WITH its points.
 
@@ -275,7 +293,7 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 # re-exported modules/constants, and the tunable config). Declared so re-exports don't read as unused imports.
 __all__ = ["load", "load_runs", "iter_runs", "iter_runs_with_raw", "profile3Dplotting", "compare_features",
            "plot_feature_plc_trends", "PREPROCESSING_RUNS_STEP",
-           "load_sensors", "plot_sensor_overlay", "side_profiles", "SENSOR_VIEW_STEP",
+           "load_sensors", "plot_sensor_overlay", "side_profiles", "SENSOR_VIEW_STEP", "sensor_features",
            "merge_profiles", "merge_summary_lines",
            "plot_mass_balance", "mass_balance_lines",
            "plot_feature_proportion", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES", "PROPORTION_SUBJECTS",

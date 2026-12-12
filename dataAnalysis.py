@@ -12,34 +12,41 @@ pl.show()
 
 # %% 3D heat-map — colour the cloud by any feature (Geometry / Segment / PLC selector); bodyThinning + segFlags expand to sub-panels, segmentShapeStatus is categorical
 # Several runs (datasetConfig.ACTIVE_RUNS): all prebuilt, ONE shown at a time — switch with the "run" buttons (bottom right).
-from dataAnalysisSetup import ALL_PLC_COLUMNS, HEATMAP_FEATURES, PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs, profile3Dplotting
+# A three-sensor twin among the runs (key `<run>_3L`) adds its own values behind the button "Sensors: merge -> values"
+# (top-down area / width, floor-contact width, side views used, lifted, mismatch between the sensors).
+from dataAnalysisSetup import ALL_PLC_COLUMNS, HEATMAP_FEATURES, PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs, profile3Dplotting, sensor_features
 pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE)
-pl.plot_feature_heatmap(runs=iter_runs(), features=HEATMAP_FEATURES + ALL_PLC_COLUMNS,  # one run at a time: ACTIVE_RUNS, else the ACTIVE run
+pl.plot_feature_heatmap(runs=iter_runs(),  # one run at a time: ACTIVE_RUNS, else the ACTIVE run
+                        features=HEATMAP_FEATURES + sensor_features() + ALL_PLC_COLUMNS,
                         initial="widthOuter", profile_step=PROFILE_STEP, point_step=POINT_STEP)
 pl.show()
 
 
 # %% 2D feature-vs-time — all features + PLC vars, category-grouped; one curve -> its real units   (needs a GUI backend)
-from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, compare_features, load_runs
+# (A three-sensor twin among the runs adds the group "Sensors": its own values, see `sensor_features`.)
+from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, compare_features, load_runs, sensor_features
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "run" radio
-compare_features(processed, features=DEFAULT_FEATURES + ALL_PLC_COLUMNS,
+compare_features(processed, features=DEFAULT_FEATURES + sensor_features() + ALL_PLC_COLUMNS,
                  initial=("printHeadTorque",), initial_smooth=("printHeadTorque",), smooth_window_init=25,
                  time_unit="min", profile_step=5)
 
 
 # %% 2D feature-vs-PLC (stepwise) — box/violin per level; toggle features, pick channel, median/mean   (needs a GUI backend)
 # Every PLC channel is the machine state when the bead was laid down (0.5 m of belt before the sensor).
-from dataAnalysisSetup import PLC_FEATURES, load_runs, plot_feature_plc_trends
+# One laser against three: ACTIVE_RUNS = ("Exp1Good", "Exp1Good_3L"), then "compare by" run. A twin also adds the group
+# "Sensors" (in a twin `areaShoelace` / `widthOuter` are the merged values, `areaTopDown` / `widthTopDown` the one-laser ones).
+from dataAnalysisSetup import PLC_FEATURES, load_runs, plot_feature_plc_trends, sensor_features
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "compare by" radio (material / run)
-plot_feature_plc_trends(processed, kind="stepwise", features=PLC_FEATURES,
+plot_feature_plc_trends(processed, kind="stepwise", features=PLC_FEATURES + sensor_features(),
                         initial_feature="widthFlank", initial_channel="rollerbandSpeed", profile_step=5)
 
 
 # %% 2D feature-vs-PLC (continuous) — hexbin density + trend; ANY subject on either axis   (needs a GUI backend)
 # Shared pool of all features + every PLC channel, grouped by category: x = pick one, y = toggle several.
-from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, load_runs, plot_feature_plc_trends
+# (A three-sensor twin among the runs adds the group "Sensors", e.g. x = areaTopDown against y = areaShoelace.)
+from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, load_runs, plot_feature_plc_trends, sensor_features
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "compare by" radio (material / run)
-plot_feature_plc_trends(processed, kind="continuous", features=DEFAULT_FEATURES, channels=ALL_PLC_COLUMNS,
+plot_feature_plc_trends(processed, kind="continuous", features=DEFAULT_FEATURES + sensor_features(), channels=ALL_PLC_COLUMNS,
                         initial_feature="widthFlank", initial_channel="pressurePrintHead", profile_step=5)
 
 

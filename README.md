@@ -43,7 +43,9 @@ outline per profile (shown in the viewer, with the merged area next to the top-d
 The merged result is a second analysis of the same recording, the run's **three-sensor twin**: process it
 with `python profileProcessing.py Exp1Good_3L` (its own cache; the one-laser cache is not touched) and use
 the key `Exp1Good_3L` like any run key — e.g. `ACTIVE_RUNS = ("Exp1Good", "Exp1Good_3L")` compares the
-two setups in the 2D plots. See [ARCHITECTURE.md](ARCHITECTURE.md).
+two setups in the 2D plots. With a twin among the runs shown, the plots also offer its own values in a
+group "Sensors" (top-down area and width, floor-contact width, side views used, lifted, mismatch between
+the sensors). See [ARCHITECTURE.md](ARCHITECTURE.md).
 (`profileRegistration.py` is the old, dormant attempt at this.)
 
 ---
