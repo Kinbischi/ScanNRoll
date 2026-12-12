@@ -9,8 +9,13 @@ same constants; nothing here changes a computational rule.
 - `ACTIVE_RUNS` names several runs for the 2D analysis cells to load together (empty = just `ACTIVE`).
 - `python profileProcessing.py <key> [<key> ...]` processes any registered run(s) regardless of `ACTIVE`.
 - Each run's processed cache sits next to its raw file (`<raw>_processed.h5`).
+- A three-sensor capture has a **three-sensor twin**: the same recording analysed with the two side sensors
+  merged in (`sensorMerge`). Its key is the run's key + `THREE_SENSOR_SUFFIX` (e.g. `Exp1Good_3L`); it is not a
+  registry entry of its own — `get_experiment` builds it from the run — and it has its own cache
+  (`<raw>_processed3.h5`), so the one-laser cache is never touched. Use the twin's key wherever a run key goes:
+  `python profileProcessing.py Exp1Good_3L`, `ACTIVE = "Exp1Good_3L"`, `ACTIVE_RUNS = ("Exp1Good", "Exp1Good_3L")`.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _DATA = "HDf5data/RealExperiments"
 _MAY = f"{_DATA}/ClayAndWater_2026_05_28"
@@ -24,6 +29,9 @@ CENTRE_SENSOR_IP = "192.168.0.101"
 # x axis: .102 the flank at smaller x, .103 the flank at larger x (measured on the data, 2026-12-12).
 LEFT_SENSOR_IP = "192.168.0.102"
 RIGHT_SENSOR_IP = "192.168.0.103"
+# Key suffix of a run's three-sensor twin (the same recording with the side sensors merged in), e.g. "Exp1Good_3L".
+THREE_SENSOR_SUFFIX = "_3L"
+THREE_SENSOR_LABEL = "3 lasers"   # added to the twin's material label, so the plots keep the two setups apart
 
 # How far the PLC controller's clock runs AHEAD of the capture PC's clock (seconds), per experiment day.
 # Subtracted from the PLC timestamps so the PLC log shares the profiles' `arrivalTime` clock. It is a property
@@ -68,16 +76,20 @@ class Experiment:
     side_ips: tuple[str, str] | None = None  # (left, right) side sensors recorded in the same file; None = none
     use: bool = True              # False = registered but set aside (see `note`); loading it together with other runs warns
     note: str = ""                # remarks from the experiment description
+    three_sensor: bool = False    # True = the run's three-sensor twin (side sensors merged in); set by `get_experiment`
 
     @property
     def processed_file(self) -> str:
-        """Path of this run's processed cache (next to the raw file)."""
-        return self.raw_file.replace(".h5", "_processed.h5")
+        """Path of this run's processed cache (next to the raw file); the three-sensor twin has its own."""
+        return self.raw_file.replace(".h5", "_processed3.h5" if self.three_sensor else "_processed.h5")
 
     @property
     def material(self) -> str:
-        """Material label shared by all runs of the same mix, e.g. 'W/C 1.375, VMA 0.5 %'."""
-        return f"W/C {self.water_clay:g}, VMA {self.vma_pct:g} %"
+        """Material label shared by all runs of the same mix, e.g. 'W/C 1.375, VMA 0.5 %'. A three-sensor twin
+        carries the setup too ('W/C 1.375, VMA 0.5 %, 3 lasers'), so comparing by material keeps it apart from the
+        one-laser runs of the same mix."""
+        label = f"W/C {self.water_clay:g}, VMA {self.vma_pct:g} %"
+        return f"{label}, {THREE_SENSOR_LABEL}" if self.three_sensor else label
 
     @property
     def plc_offset_s(self) -> float:
@@ -151,11 +163,21 @@ ACTIVE_RUNS: tuple[str, ...] = ()
 
 
 def get_experiment(key: str | None = None) -> Experiment:
-    """Return the registry entry for `key` (default: the `ACTIVE` run)."""
+    """Return the registry entry for `key` (default: the `ACTIVE` run).
+
+    A key ending in `THREE_SENSOR_SUFFIX` names the three-sensor twin of the run before the suffix: the same
+    entry with `three_sensor` set and that key (its own cache file and material label). Only a run recorded with
+    side sensors has one."""
     key = ACTIVE if key is None else key
-    if key not in EXPERIMENTS:
-        raise KeyError(f"unknown experiment {key!r}; registered runs: {', '.join(EXPERIMENTS)}")
-    return EXPERIMENTS[key]
+    if key in EXPERIMENTS:
+        return EXPERIMENTS[key]
+    base = key[:-len(THREE_SENSOR_SUFFIX)] if key.endswith(THREE_SENSOR_SUFFIX) else None
+    if base in EXPERIMENTS:
+        if EXPERIMENTS[base].side_ips is None:
+            raise KeyError(f"run {base!r} is a single-sensor capture — it has no three-sensor twin {key!r}")
+        return replace(EXPERIMENTS[base], key=key, three_sensor=True)
+    raise KeyError(f"unknown experiment {key!r}; registered runs: {', '.join(EXPERIMENTS)} "
+                   f"(+ '{THREE_SENSOR_SUFFIX}' for the three-sensor twin of a three-sensor capture)")
 
 
 # Fixed aliases for the code written against the May Exp1 run — the side projects (video clips, print-path

@@ -3,6 +3,8 @@
 A synthetic rig — a round bead on a flat floor, seen by a centre sensor from above and by two side sensors
 rotated by about 46 deg and shifted — no data folder, sensor or display needed (matplotlib draws off-screen).
 """
+import copy
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -12,16 +14,17 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from datasetConfig import LEFT_SENSOR_IP, RIGHT_SENSOR_IP, get_experiment  # noqa: E402
+from datasetConfig import LEFT_SENSOR_IP, RIGHT_SENSOR_IP, THREE_SENSOR_SUFFIX, get_experiment  # noqa: E402
 from profile3Dplotting import SENSOR_CLOUD_COLOURS, plottingClass  # noqa: E402
-from profileLoading import SensorFrames, load_side_sensors  # noqa: E402
+from profileLoading import SensorFrames, load_profiles, load_side_sensors, save_profiles  # noqa: E402
 from profilePointsClass import profileData  # noqa: E402
 from profileProcessingAlgorithms import (  # noqa: E402
     measure_filament_area, measure_filament_height, width_from_filament_edges,
 )
 from sensorMerge import (  # noqa: E402
-    SENSOR_CODES, SideSensor, align_side_sensors, estimate_frame_lag, fit_sensor_transform, merge_profile,
-    merge_profiles, merge_summary_lines, pair_frames, sensor_check_lines, side_profiles,
+    SENSOR_CODES, SideSensor, align_side_sensors, compare_setups, estimate_frame_lag, fit_sensor_transform,
+    merge_attributes, merge_profile, merge_profiles, merge_summary_lines, pair_frames, sensor_check_lines,
+    side_profiles,
 )
 from sensorOverlay import plot_sensor_overlay  # noqa: E402
 
@@ -434,3 +437,59 @@ def test_the_viewer_draws_the_merged_outline(rig) -> None:
     view._on_key(Key())
     assert not view._outline.get_visible()
     plt.close(fig)
+
+
+# --- the three-sensor twin: its key, its cache, the comparison with the one-laser result ----------------------------
+def test_a_three_sensor_capture_has_a_twin_with_its_own_cache() -> None:
+    run, twin = get_experiment("Exp1Good"), get_experiment("Exp1Good" + THREE_SENSOR_SUFFIX)
+    assert twin.key == "Exp1Good_3L" and twin.three_sensor and not run.three_sensor
+    assert twin.raw_file == run.raw_file and twin.plc_file == run.plc_file and twin.plc_offset_s == run.plc_offset_s
+    assert twin.processed_file.endswith("_processed3.h5") and run.processed_file.endswith("_processed.h5")
+    assert twin.material == run.material + ", 3 lasers"         # the plots keep the two setups apart
+    with pytest.raises(KeyError, match="single-sensor capture"):
+        get_experiment("MayExp1" + THREE_SENSOR_SUFFIX)
+    with pytest.raises(KeyError, match="unknown experiment"):
+        get_experiment("NoSuchRun" + THREE_SENSOR_SUFFIX)
+
+
+def test_the_merged_cloud_survives_the_cache(tmp_path) -> None:
+    centre, sensors, merged = _merged_rig()
+    path = str(tmp_path / "twin_processed3.h5")
+    save_profiles(merged, path, kind="processed", **merge_attributes(sensors))
+    loaded = load_profiles(path)
+    m, back = merged[20], loaded[20]
+    assert np.array_equal(back.pointSensor, m.pointSensor) and back.pointSensor.dtype == np.uint8
+    assert np.array_equal(back.x, m.x) and np.array_equal(back.z, m.z) and np.array_equal(back.floorMask, m.floorMask)
+    assert back.areaTopDown == m.areaTopDown and back.widthTopDown == m.widthTopDown
+    assert back.contactWidth == pytest.approx(m.contactWidth) and back.sideViews == 2 and not back.isLifted
+    assert np.array_equal(back.widthOuterIdx, m.widthOuterIdx)
+    assert not loaded[55].pointSensor.any() and len(loaded[55].pointSensor) == len(loaded[55].x)   # bare floor
+    values_only = load_profiles(path, scalars_only=True)        # what the 2D plots read
+    assert values_only[20].pointSensor is None and values_only[20].areaTopDown == m.areaTopDown
+    with h5py.File(path, "r") as f:                             # how the side sensors were merged in
+        assert f.attrs["merge_left_angle_deg"] == pytest.approx(MOUNT["left"][0], abs=0.05)
+        assert f.attrs["merge_right_paired_share"] == 1.0 and f.attrs["merge_left_frame_used"] == 0.0
+
+    one_laser = str(tmp_path / "one_processed.h5")              # a one-laser list is written as before
+    save_profiles(centre, one_laser, kind="processed")
+    with h5py.File(one_laser, "r") as f:
+        assert "pointSensor" not in f["points"] and "areaTopDown" not in f["scalars"]
+    assert load_profiles(one_laser)[20].pointSensor is None
+
+    some = [copy.copy(p) for p in merged[:3]]
+    some[1].pointSensor = None
+    with pytest.raises(ValueError, match="all or on none"):
+        save_profiles(some, str(tmp_path / "mixed.h5"))
+
+
+def test_the_comparison_names_what_changed_and_what_did_not() -> None:
+    centre, sensors, merged = _merged_rig()
+    lines = compare_setups(centre, merged)
+    assert lines[0] == "One laser against three sensors: 240 profiles, row by row"
+    assert lines[1].startswith("identical (") and "arrivalTime" in lines[1] and "rollerbandSpeed" in lines[1]
+    assert "areaShoelace" not in lines[1]
+    area = next(line for line in lines if line.strip().startswith("areaShoelace"))
+    assert "192 of 192 values differ, median -5." in area       # the undercut is no longer counted (5 to 6 %)
+    assert lines[-1].startswith("only in the three-sensor result (") and "areaTopDown" in lines[-1]
+    assert "contactWidth" in lines[-1] and "sideViews" in lines[-1]
+    assert compare_setups(centre[:5], merged)[0].startswith("The two results hold different profiles: 5")

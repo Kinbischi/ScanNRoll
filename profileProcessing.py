@@ -9,12 +9,12 @@ import logging
 
 import numpy as np
 
-from datasetConfig import PLC_OFFSET_S_BY_DAY, Experiment, get_experiment
+from datasetConfig import PLC_OFFSET_S_BY_DAY, THREE_SENSOR_SUFFIX, Experiment, get_experiment
 from plcData import (
     NOZZLE_TO_SENSOR_DISTANCE_M, PlcLog, estimate_nozzle_distance, estimate_plc_offset_error, join_plc_to_profiles,
     load_plc_csv,
 )
-from profileLoading import count_profiles, load_profiles, read_file_attrs, save_profiles
+from profileLoading import count_profiles, load_profiles, load_side_sensors, read_file_attrs, save_profiles
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     categorize_floor_points,
@@ -31,7 +31,10 @@ from profileProcessingAlgorithms import (
     width_from_smoothed_slope,
 )
 from segmentShape import measure_segment_shape
-from sensorMerge import load_aligned_sides, sensor_check_lines
+from sensorMerge import (
+    align_side_sensors, compare_setups, load_aligned_sides, merge_attributes, merge_profiles, merge_summary_lines,
+    sensor_check_lines,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -91,6 +94,11 @@ def process_profiles(profiles: list[profileData]) -> tuple[list[profileData], fl
 def main(key: str | None = None, out_file: str | None = None) -> None:
     """Process one registered run (default: datasetConfig.ACTIVE) and write its processed cache.
 
+    A three-sensor twin (key ending in `datasetConfig.THREE_SENSOR_SUFFIX`) goes through the same steps, with one
+    more after the per-profile processing: the two side sensors are merged in (`merge_side_sensors`), and the
+    outline measures are taken on the merged cloud. It writes its own cache; the run's one-laser cache is not
+    touched.
+
     `out_file` writes the cache somewhere else than the run's own cache path — used by
     `regressionCheck.py reprocess`, which processes into a temporary file and compares, so the existing cache
     is never touched.
@@ -111,6 +119,9 @@ def main(key: str | None = None, out_file: str | None = None) -> None:
     plc = load_plc_csv(exp.plc_file, offset_s=exp.plc_offset_s)
     _check_plc_offset(profiles, plc, exp)  # on the raw heights, before levelling
     profiles, level_angle, level_offset = process_profiles(profiles)
+    merge_attrs: dict[str, float] = {}
+    if exp.three_sensor:   # the three-sensor twin: the bead's flanks from the two side sensors
+        profiles, merge_attrs = merge_side_sensors(profiles, exp, start, end)
 
     # Join the machine PLC log by timestamp. This keeps only the profiles the log covers — scanned inside it and
     # laid down after it began; record the surviving raw index span (a contiguous head/tail trim, arrival_time
@@ -152,11 +163,33 @@ def main(key: str | None = None, out_file: str | None = None) -> None:
                   "nozzle_to_sensor_m": NOZZLE_TO_SENSOR_DISTANCE_M}
     if exp.source_ip is not None:  # single-sensor captures have no sensor selection to record
         provenance["source_ip"] = exp.source_ip
+    if exp.three_sensor and exp.side_ips is not None:
+        provenance.update(sensors="three", left_ip=exp.side_ips[0], right_ip=exp.side_ips[1], **merge_attrs)
     save_profiles(profiles, cache_file, kind="processed", source_file=exp.raw_file,
                   raw_start=raw_start, raw_end=raw_end,
                   level_angle=level_angle, level_offset=level_offset, **provenance)
     logger.info("Done: wrote %d processed profiles to %s (raw span [%d:%d])",
                 len(profiles), cache_file, raw_start, raw_end)
+
+
+def merge_side_sensors(profiles: list[profileData], exp: Experiment, start: int, end: int
+                       ) -> tuple[list[profileData], dict[str, float]]:
+    """The extra step of a three-sensor twin: merge the two side sensors into the processed centre profiles.
+
+    Reads the side sensors from the run's raw capture, pairs their frames with the centre profiles (the centre
+    sensor's frames [start:end) of the capture) and aligns them (`sensorMerge.align_side_sensors`), then merges
+    every profile (`sensorMerge.merge_profiles`): the cloud becomes the merged one and width, heights and area are
+    measured on it; the one-laser values stay as `areaTopDown` / `widthTopDown`. Returns the merged profiles and
+    what the cache records about the merge (`sensorMerge.merge_attributes`).
+    """
+    if exp.side_ips is None or exp.source_ip is None:
+        raise ValueError(f"run {exp.key} has no side sensors to merge")
+    centre_id, centre_arrival, frames = load_side_sensors(exp.raw_file, exp.source_ip, exp.side_ips)
+    sensors = align_side_sensors(profiles, centre_id[start:end], centre_arrival[start:end], frames, exp.side_ips)
+    merged = merge_profiles(profiles, sensors)
+    for line in merge_summary_lines(merged):
+        logger.info(line)
+    return merged, merge_attributes(sensors)
 
 
 def _check_plc_offset(profiles: list[profileData], plc: PlcLog, exp: Experiment) -> None:
@@ -258,6 +291,20 @@ def check_sensors(keys: list[str]) -> None:
                     exp.key, exp.day, level_angle, "\n".join(sensor_check_lines(sensors, level_angle)))
 
 
+def compare_run_setups(keys: list[str]) -> None:
+    """Compare each named run's one-laser cache with its three-sensor twin's cache, field by field.
+
+    `keys` are run keys with or without the twin suffix. Per run: which per-profile values are identical in the
+    two results and which changed by how much (`sensorMerge.compare_setups`). Reads the two caches (values only);
+    writes nothing.
+    """
+    for key in keys:
+        base = key[:-len(THREE_SENSOR_SUFFIX)] if key.endswith(THREE_SENSOR_SUFFIX) else key
+        one = load_profiles(get_experiment(base).processed_file, scalars_only=True)
+        three = load_profiles(get_experiment(base + THREE_SENSOR_SUFFIX).processed_file, scalars_only=True)
+        logger.info("%s against %s\n%s", base, base + THREE_SENSOR_SUFFIX, "\n".join(compare_setups(one, three)))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process raw LIDAR profiles into the processed cache.")
     parser.add_argument("keys", nargs="*", help="run key(s) from datasetConfig.EXPERIMENTS (default: ACTIVE)")
@@ -269,6 +316,9 @@ if __name__ == "__main__":
     parser.add_argument("--check-sensors", action="store_true",
                         help="only check how the side sensors of the named, processed runs pair and align with "
                              "the centre sensor (writes nothing)")
+    parser.add_argument("--compare-setups", action="store_true",
+                        help="only compare the one-laser cache of the named runs with their three-sensor twin's, "
+                             "field by field (writes nothing)")
     args = parser.parse_args()
     if args.estimate_offset:
         estimate_offsets(args.keys or [get_experiment().key])
@@ -276,6 +326,8 @@ if __name__ == "__main__":
         check_alignment(args.keys or [get_experiment().key])
     elif args.check_sensors:
         check_sensors(args.keys or [get_experiment().key])
+    elif args.compare_setups:
+        compare_run_setups(args.keys or [get_experiment().key])
     else:
         for run_key in args.keys or [None]:
             main(run_key)

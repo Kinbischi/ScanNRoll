@@ -9,6 +9,41 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Three sensors, step 3: the three-sensor twin — the merged result as a second cache next to the one-laser
+  one** (`datasetConfig.THREE_SENSOR_SUFFIX`, `Experiment.three_sensor`, twin keys in `get_experiment`;
+  `profileProcessing.merge_side_sensors`, `--compare-setups`; `sensorMerge.compare_setups`,
+  `merge_attributes`; `profileLoading`: optional `/points/pointSensor`; `BALANCE_AREA_FIELDS` + `areaTopDown`).
+  - **Twin key**: `get_experiment("Exp1Good_3L")` is the run `Exp1Good` with `three_sensor` set — the same
+    recording, analysed with the side sensors merged in. Not a registry entry of its own; only a run recorded
+    with side sensors has one. Its cache is `<raw>_processed3.h5`, its material label ends in ", 3 lasers". A
+    twin key goes wherever a run key goes: `python profileProcessing.py Exp1Good_3L`, `ACTIVE`, `ACTIVE_RUNS`
+    (`("Exp1Good", "Exp1Good_3L")` compares the two setups in every 2D plot).
+  - **Pipeline**: one extra step after `process_profiles` — read, pair and align the side sensors and merge
+    every profile (`merge_profiles`). Everything after it (PLC join, segment cleanup, zones, volume, lengths,
+    segment shape) is the same code on the merged profiles. The one-laser cache is not read or written.
+  - **Cache**: same layout and field names; `x` / `z` / `floorMask` are the merged cloud, `pointSensor` says
+    which sensor a point comes from; `areaShoelace` / `widthOuter` and what is built on them are the merged
+    values, `areaTopDown` / `widthTopDown` the one-laser ones; new `contactWidth`, `sideViews`, `isLifted`,
+    `mergeMismatch`; `areaSimpson` is not kept; the file attributes record the merge (`merge_<side>_…`:
+    transform, agreement, frames paired, frame lag and frame used). A one-laser cache is written exactly as
+    before (`regressionCheck.py reprocess Exp1Good`: IDENTICAL).
+  - **Mass-balance table**: `BALANCE_AREA_FIELDS` now names `areaTopDown` too, and a measure that no profile
+    of the list carries gets no column — a one-laser run shows `areaShoelace | areaSimpson` as before, a twin
+    `areaShoelace | areaTopDown` (merged | one-laser).
+  - **`python profileProcessing.py --compare-setups <run>`**: the one-laser cache against the twin's, field
+    by field — which per-profile values are identical and which changed by how much. Writes nothing.
+  - **Checked on Exp1Good**, the twin processed into a temporary file (191 s, 145 MB against 97 MB; nothing
+    written in the data folder). Identical in both results: the floor fit, `widthFlank`, `isFlat`,
+    `isSegment`, `isContinuousZone`, `segmentLength`, `defectLength`, the times and all machine channels.
+    Changed: `areaShoelace` −6.9 % (median of the values that differ), `sliceVolume` −6.9 %, `segmentVolume`
+    −7.8 %, `widthOuter` +4.3 %, `heightP95` −0.2 %, `heightSmooth` on 496 of 15 829 profiles (+0.5 %);
+    `segmentCriticalArea` −6.1 %, `segmentCriticalWidth` +5.0 %, `segmentRuptureLength` +5.9 %, the body
+    thinning rates; the shape analysis sorts 126 profiles' segments differently (65 lose their shape values,
+    61 gain them). Mass balance from the twin cache: 94.6–97.1 % over the speed levels, whole run 96.3 %
+    (one-laser 100.1–105.4 %, 104.2 %).
+  - The twin caches of the seven runs are not written yet (processing is done on the user's word).
+  - Tests: +4 (122): twin key, the merged cloud through the cache incl. `pointSensor` and the merge attributes
+    (and a one-laser list written as before), the comparison report, the mass-balance columns.
 - **Three sensors, step 2: the merged outline — one cross-section per profile from the three views**
   (`sensorMerge.merge_profile`, `merge_profiles`, `merge_summary_lines`, `MergedProfile`,
   `SideSensor.merge_lag` / `merge_partner`; the outline in `sensorOverlay`; a new cell in `dataAnalysis.py`; new

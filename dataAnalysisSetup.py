@@ -136,10 +136,15 @@ def load_sensors(key: str | None = None, force: bool = False) -> "tuple[list, li
     Reading the raw capture takes about 40 s per run; the result is cached in-process (one run), so re-running a
     cell is instant. `key` / `force` as in `load()`. Raises ValueError for a single-sensor capture.
     """
-    raw, processed = load(key, force=force)
-    exp = datasetConfig.get_experiment(key)  # after load(): it has re-read datasetConfig when key is None
+    if key is None:
+        importlib.reload(datasetConfig)  # pick up an edited ACTIVE without restarting the kernel
+    exp = datasetConfig.get_experiment(key)
     if exp.side_ips is None or exp.source_ip is None:
         raise ValueError(f"Run {exp.key} is a single-sensor capture — it has no side sensors to show")
+    if exp.three_sensor:   # the sensor views start from the one-laser result: the twin's own run
+        exp = datasetConfig.get_experiment(exp.key[:-len(datasetConfig.THREE_SENSOR_SUFFIX)])
+        print(f"The sensor views show the one-laser run {exp.key} with its side sensors (asked for: its twin)")
+    raw, processed = load(exp.key, force=force)
     if force or _sensor_cache.get("key") != exp.key:
         attrs = read_file_attrs(exp.processed_file)
         sensors = load_aligned_sides(exp.raw_file, exp.source_ip, exp.side_ips, processed,

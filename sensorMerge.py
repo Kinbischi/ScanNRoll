@@ -23,7 +23,7 @@ Units: profile units (1 unit = 0.01 mm) and degrees, like the rest of the pipeli
 """
 import copy
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -704,8 +704,8 @@ def merge_profiles(centre: list[profileData], sensors: dict[str, SideSensor]) ->
     `sideViews` (0 to 2 side sensors used), `isLifted`, `mergeMismatch`. Everything else is the centre profile's:
     whether a profile holds filament is decided by the centre sensor as before (so the segments are the same),
     `widthFlank` stays the top-down measure (its two marker indices are moved to the nearest merged points),
-    and `areaSimpson` is dropped where a side view is used (it needs one height per x). A profile without a bead
-    keeps the centre's points.
+    and `areaSimpson` is not kept (it needs one height per x; the top-down reference is `areaTopDown`). A profile
+    without a bead keeps the centre's points.
 
     Args:
         centre: the run's levelled centre profiles with `floorMask` and the one-laser measures.
@@ -732,9 +732,8 @@ def merge_profiles(centre: list[profileData], sensors: dict[str, SideSensor]) ->
     width_from_filament_edges(merged_list)   # -> widthOuter, widthOuterIdx on the merged outline
     measure_filament_height(merged_list)     # -> heightP95, heightSmooth
     measure_filament_area(merged_list)       # -> areaShoelace (the outline closed along z = 0), areaSimpson
-    for q in merged_list:
-        if q.sideViews:                      # Simpson's rule needs one height per x: not so under an overhang
-            q.areaSimpson = np.nan
+    for q in merged_list:                    # Simpson's rule needs one height per x — not so under an overhang; the
+        q.areaSimpson = np.nan               # top-down reference of a merged run is `areaTopDown`
     return merged_list
 
 
@@ -774,3 +773,71 @@ def merge_summary_lines(merged: list[profileData]) -> list[str]:
         f"{median(mismatch, both) * PROFILE_UNITS_TO_MM:.2f} mm (median), "
         f"{float(np.nanpercentile(mismatch[both], 95)) * PROFILE_UNITS_TO_MM:.2f} mm (95 % of the profiles below)",
     ]
+
+
+# -------------------------------------------------------------------------------- one laser against three sensors
+MERGE_ATTRIBUTE_PREFIX = "merge_"   # cache attributes of a three-sensor twin: how its side sensors were merged
+
+
+def merge_attributes(sensors: dict[str, SideSensor]) -> dict[str, float]:
+    """What a three-sensor twin's cache records about the merge, as file attributes: per side sensor its IP's
+    transform (`merge_<side>_angle_deg`, `_tx`, `_tz`), the agreement it reaches (`_top_residual`,
+    `_floor_residual`, profile units), the share of frames paired, the measured frame lag and the frame used."""
+    attrs: dict[str, float] = {}
+    for name, sensor in sensors.items():
+        prefix = f"{MERGE_ATTRIBUTE_PREFIX}{name}_"
+        t = sensor.transform
+        attrs.update({prefix + "angle_deg": t.angle_deg, prefix + "tx": t.tx, prefix + "tz": t.tz,
+                      prefix + "top_residual": t.top_residual, prefix + "floor_residual": t.floor_residual,
+                      prefix + "paired_share": sensor.pairing.paired_share,
+                      prefix + "frame_lag": sensor.frame_lag, prefix + "frame_used": float(sensor.merge_lag)})
+    return attrs
+
+
+def _scalar_values(profiles: list[profileData], name: str) -> "np.ndarray | None":
+    """A per-profile field as floats (NaN = unset); None if the field holds arrays or text."""
+    out = np.full(len(profiles), np.nan)
+    for i, p in enumerate(profiles):
+        value = getattr(p, name)
+        if value is None:
+            continue
+        if isinstance(value, (np.ndarray, str)):
+            return None
+        out[i] = float(value)
+    return out
+
+
+def compare_setups(one: list[profileData], three: list[profileData]) -> list[str]:
+    """Compare a run's one-laser profiles with its three-sensor twin, field by field, as text lines.
+
+    Both lists must hold the same profiles (same raw span, so row i is the same trigger). Every per-profile value
+    is either identical in the two — what the merge must not touch: times, machine state, which profiles hold
+    filament, segment lengths — or it is listed with how many values differ and by how much (median over the
+    values that differ, three sensors against one laser). Fields only the three-sensor result has are named.
+    """
+    if len(one) != len(three):
+        return [f"The two results hold different profiles: {len(one)} (one laser) against {len(three)} (three "
+                "sensors) — they were not built from the same raw span"]
+    identical, changed, only_three = [], [], []
+    for fld in fields(profileData):
+        a, b = _scalar_values(one, fld.name), _scalar_values(three, fld.name)
+        if a is None or b is None or not (np.isfinite(a).any() or np.isfinite(b).any()):
+            continue
+        if np.array_equal(a, b, equal_nan=True):
+            identical.append(fld.name)
+        elif not np.isfinite(a).any():
+            only_three.append(fld.name)
+        else:
+            both = np.isfinite(a) & np.isfinite(b)
+            differ = both & (a != b)
+            relative = differ & (a != 0.0)
+            change = (f"median {100.0 * float(np.median(b[relative] / a[relative] - 1.0)):+.1f} %"
+                      if relative.any() else "—")
+            unset = int(np.sum(np.isfinite(a) & ~np.isfinite(b)))
+            new = int(np.sum(~np.isfinite(a) & np.isfinite(b)))
+            changed.append(f"  {fld.name:<28s} {int(differ.sum()):>7d} of {int(both.sum())} values differ, {change}"
+                           + (f"; {unset} no longer set" if unset else "") + (f"; {new} newly set" if new else ""))
+    return [f"One laser against three sensors: {len(one)} profiles, row by row",
+            f"identical ({len(identical)}): " + ", ".join(identical),
+            f"changed ({len(changed)}):", *changed,
+            f"only in the three-sensor result ({len(only_three)}): " + ", ".join(only_three)]

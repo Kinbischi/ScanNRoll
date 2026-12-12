@@ -11,6 +11,9 @@ from profileProcessingAlgorithms import FLATNESS_RMS_THRESHOLD  # explicit: used
 _POINT_ARRAY_FIELDS = ("x", "z", "floorMask")
 # Fixed-length-2 index-pair fields, stored as `[N, 2]` int with -1 = absent (None).
 _INDEX_PAIR_FIELDS = ("widthFlankIdx", "widthOuterIdx")
+# Per-point small-integer fields only some caches have (same length as x/z per profile), stored padded as uint8
+# in `/points/<field>` when every profile carries it: `pointSensor` of a three-sensor twin (sensorMerge).
+_OPTIONAL_POINT_FIELDS = ("pointSensor",)
 # Run tags: set when a run is loaded for analysis (which run / material a profile belongs to), never stored —
 # a cache holds one run, and its file attributes say which.
 _RUN_TAG_FIELDS = ("experiment", "material")
@@ -31,6 +34,8 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
     - `/points/x`, `/points/z`, `/points/floorMask` — padded `[N, L]` matrices (L = max point count);
       `/points/lengths` `[N]` gives each profile's valid point count.
     - `/points/widthFlankIdx`, `/points/widthOuterIdx` — `[N, 2]` int (`-1` = absent / None).
+    - `/points/pointSensor` — padded `[N, L]` uint8, only when the profiles carry it (a three-sensor twin: which
+      sensor each merged point comes from). A one-laser cache has no such dataset.
     - `/scalars/<field>` — one `[N]` float64 per scalar field (NaN = unset).
     - `/names` — `[N]` strings.
 
@@ -46,7 +51,8 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
                          "(run categorize_floor_points); a None floorMask needs the legacy layout")
 
     # scalar fields = every persisted field that isn't a point array, index pair, run tag, or the name
-    handled = set(_POINT_ARRAY_FIELDS) | set(_INDEX_PAIR_FIELDS) | set(_RUN_TAG_FIELDS) | {"name"}
+    handled = (set(_POINT_ARRAY_FIELDS) | set(_INDEX_PAIR_FIELDS) | set(_OPTIONAL_POINT_FIELDS)
+               | set(_RUN_TAG_FIELDS) | {"name"})
     scalar_fields: list[str] = []
     for fld in fields(profileData):
         if fld.name in handled:
@@ -73,6 +79,17 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
             value = getattr(p, name)
             if value is not None:
                 mat[i] = value
+    optional_mats: dict[str, np.ndarray] = {}   # per-point fields only some caches have: all profiles or none
+    for name in _OPTIONAL_POINT_FIELDS:
+        carried = [getattr(p, name) is not None for p in profiles]
+        if not any(carried):
+            continue
+        if not all(carried):
+            raise ValueError(f"{name!r} is set on {sum(carried)} of {n} profiles — it must be on all or on none")
+        mat = np.zeros((n, length), dtype=np.uint8)
+        for i, p in enumerate(profiles):
+            mat[i, :int(lengths[i])] = getattr(p, name)
+        optional_mats[name] = mat
 
     with h5py.File(fileName, "w") as f:
         for key, value in file_attrs.items():
@@ -84,7 +101,7 @@ def save_profiles(profiles: list[profileData], fileName: str, **file_attrs) -> N
         points.create_dataset("z", data=z_mat, compression=_gzip(z_mat))
         points.create_dataset("floorMask", data=fmask, compression=_gzip(fmask))
         points.create_dataset("lengths", data=lengths, compression=_gzip(lengths))
-        for name, mat in pair_mats.items():
+        for name, mat in {**pair_mats, **optional_mats}.items():
             points.create_dataset(name, data=mat, compression=_gzip(mat))
         scalars = f.create_group("scalars")
         for name in scalar_fields:
@@ -201,6 +218,8 @@ def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str
         z_mat = cast("h5py.Dataset", points["z"])[sl]
         fmask = cast("h5py.Dataset", points["floorMask"])[sl]
         pairs = {name: cast("h5py.Dataset", points[name])[sl] for name in _INDEX_PAIR_FIELDS}
+    optional = {} if scalars_only else {name: cast("h5py.Dataset", points[name])[sl]
+                                        for name in _OPTIONAL_POINT_FIELDS if name in points}
     names_col = cast("h5py.Dataset", f["names"])[sl] if "names" in f else None
     scalar_cols: dict[str, np.ndarray] = {}
     if "scalars" in f:
@@ -223,6 +242,8 @@ def _load_columnar(f: "h5py.File", start: int, end: "int | None", known: set[str
         for field_name, mat in pairs.items():
             if int(mat[r, 0]) >= 0:  # -1 = absent (None); real indices are >= 0
                 setattr(prof, field_name, np.array(mat[r], dtype=int))
+        for field_name, mat in optional.items():
+            setattr(prof, field_name, np.array(mat[r, :li], dtype=np.uint8))
         for key, col in scalar_cols.items():
             val = col[r]
             if not np.isnan(val):  # NaN = unset -> leave the field's default (None)

@@ -39,8 +39,11 @@ The September captures also hold two **side sensors** (about 46° to either side
 see the flanks of the bead down to the floor. They can be looked at together with the centre sensor — a 2D
 cross-section viewer and a 3D view with one cloud per sensor — after `sensorMerge` has paired the frames of
 each trigger and aligned the side sensors to the centre frame. It also merges the three views into one
-outline per profile (shown in the viewer, with the merged area next to the top-down one — about 7 % smaller);
-storing the merged profiles is in progress, so the analysis above still reads the centre sensor only. See [ARCHITECTURE.md](ARCHITECTURE.md).
+outline per profile (shown in the viewer, with the merged area next to the top-down one — about 7 % smaller).
+The merged result is a second analysis of the same recording, the run's **three-sensor twin**: process it
+with `python profileProcessing.py Exp1Good_3L` (its own cache; the one-laser cache is not touched) and use
+the key `Exp1Good_3L` like any run key — e.g. `ACTIVE_RUNS = ("Exp1Good", "Exp1Good_3L")` compares the
+two setups in the 2D plots. See [ARCHITECTURE.md](ARCHITECTURE.md).
 (`profileRegistration.py` is the old, dormant attempt at this.)
 
 ---

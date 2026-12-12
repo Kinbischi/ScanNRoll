@@ -80,10 +80,12 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   profile: right sensor from its floor contact up to the hand-over, centre sensor over the middle of the
   bead, left sensor down to its floor contact (a bead whose lower ends cross is **lifted** off the floor; a
   side view that cannot be used keeps the top-down outline). The merged area is about 93 % of the top-down
-  area and still an upper bound (what no sensor sees counts as material). So far in the workbench only (2D
-  cross-section viewer with the outline, 3D three-cloud view, a cell with the run's numbers,
-  `python profileProcessing.py --check-sensors <keys>`); the one-laser analysis and its caches are unchanged,
-  a second cache with the merged profiles is the next step.
+  area and still an upper bound (what no sensor sees counts as material). The merged result is the run's
+  **three-sensor twin**: key `<run>_3L` (`datasetConfig.THREE_SENSOR_SUFFIX`), built by `get_experiment` from
+  the run's entry, processed by the same pipeline with the merge as one extra step, stored in its own cache
+  `<raw>_processed3.h5` with the same field names (`areaShoelace` / `widthOuter` are then the merged values,
+  `areaTopDown` / `widthTopDown` the one-laser ones). The one-laser caches are never written by it; a twin key
+  goes wherever a run key goes (`ACTIVE`, `ACTIVE_RUNS`, the command line).
 - **Registration** (legacy, dormant) = the old attempt at the same: aligning overlapping left/centre/right
   profiles in `x` per profile and joining them (`profileRegistration.py`; superseded by `sensorMerge`).
 
@@ -98,7 +100,7 @@ Python/
 ├── rawProfileUdpCapturing.py             # ACTIVE  acquisition: multi-sensor UDP → HDF5 (source_ip-tagged; warm-up pre-check)
 ├── rawProfileCheckCapture.py             # TOOL    capture QA: per-sensor NTP sync + dropped-frame completeness (CLI + warm-up)
 ├── rawProfileViewer.py                   # TOOL    standalone raw-capture 3D viewer (belt-speed slider, coloured by sensor)
-├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensor) + ACTIVE (one run) + ACTIVE_RUNS (runs loaded together) + per-day PLC clock offset
+├── datasetConfig.py                      # ACTIVE  run registry: one Experiment per run (files, material, day, sensors) + ACTIVE (one run) + ACTIVE_RUNS (runs loaded together) + per-day PLC clock offset + the three-sensor twin key (`<run>_3L`)
 ├── regressionCheck.py                    # TOOL    baseline check against a real run (May Exp1 cache + plot numbers): save before a big change, compare after every step; `reprocess <key>` = rerun any run into a temporary file and compare with its cache (§15)
 ├── profileProcessing.py                  # ACTIVE  process entry point: raw → processed cache
 ├── dataAnalysis.py                       # ACTIVE  plot workbench (# %% cells): cache → 3D plot (raw "before" reconstructed)
@@ -357,6 +359,8 @@ python profileProcessing.py Exp1Good Exp1Ok      # any registered run(s), by key
 python profileProcessing.py --estimate-offset Exp1Good   # only estimate a run's PLC clock offset (writes nothing)
 python profileProcessing.py --check-alignment Exp1Good   # check clock offset + nozzle->sensor distance of a processed run
 python profileProcessing.py --check-sensors Exp1Good     # check how the two side sensors pair and align with the centre sensor (writes nothing)
+python profileProcessing.py Exp1Good_3L                  # process a run's three-sensor twin (side sensors merged in) into its own cache
+python profileProcessing.py --compare-setups Exp1Good    # one-laser cache against the twin's, field by field (writes nothing)
 python regressionCheck.py reprocess Exp1Good             # does today's code still produce this run's cache? (temporary file, cache untouched)
 
 # Run the tests (synthetic data only)

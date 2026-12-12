@@ -63,10 +63,12 @@ ahead: the W/C 2 runs (Exp4–6) and Exp1Weird. Open items found along the way:
 - [ ] **Three-sensor merge — in progress** (plan of 2026-12-12, one step at a time; see ARCHITECTURE.md §4.1
       "Three sensors"). Done: step 0 (`regressionCheck.py reprocess`), step 1 (side sensors read, paired by
       frame counter, aligned with one rigid transform per run; 2D cross-section viewer, 3D three-cloud view,
-      `--check-sensors`) and step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
-      the viewer and in a cell with the run's numbers). Next: step 3, a second cache per run (twin key
-      `<run>_3L`, same fields; the one-laser caches stay untouched) — then the twins in the existing plots,
-      and the water/clay 2 runs as the no-undercut test.
+      `--check-sensors`), step 2 (`merge_profile` / `merge_profiles`: the merged outline, in memory — in
+      the viewer and in a cell with the run's numbers) and the code of step 3 (the three-sensor twin: key
+      `<run>_3L`, the merge as one more pipeline step, its own cache `<raw>_processed3.h5`,
+      `--compare-setups`). Next: process the seven twins and check them (step 3), the twins in the existing
+      plots (step 4: display entries for the new fields, sensor layers in the 3D preprocessing view), and the
+      water/clay 2 runs as the no-undercut test (step 5).
       Open points to settle on the way: (a) the underside of a lifted filament end — no sensor sees it (the
       side sensors see the floor under the tip); default: an upper bound, closed along the two sight lines;
       (b) the first ~15 profiles of a segment (an overhanging head), where the side views often cannot be

@@ -241,7 +241,10 @@ DRAW_RATIO_DECIMALS = 2   # drawRatio levels rounded to 0.01 — a ratio of two 
 # mass balance as long as the density does not change between pump and belt. 100 % = it closes. The area measure
 # is a parameter, so another one (e.g. a three-sensor area) is checked by naming its field.
 BALANCE_AREA_FIELD = "areaShoelace"                    # area measure of the balance (`sliceVolume` is built on it)
-BALANCE_AREA_FIELDS = ("areaShoelace", "areaSimpson")  # area measures the table reports side by side
+# Area measures the table reports side by side; one that no profile of the list carries is left out — a
+# one-laser run has no `areaTopDown`, a three-sensor twin (where `areaShoelace` is the merged area and
+# `areaTopDown` the one-laser area of the same profile) no `areaSimpson` on its merged profiles.
+BALANCE_AREA_FIELDS = ("areaShoelace", "areaSimpson", "areaTopDown")
 BALANCE_MIN_LEVEL_BELT_M = 0.5   # belt (m) a speed level needs for its balance to count in the range over the
                                  # levels — as much as the shortest stretch that gives a belt piece in the plots
 PROFILE_UNITS3_TO_M3 = 1e-15   # volume: 1 profile-unit^3 = (0.01 mm)^3 = 1e-6 mm^3 = 1e-15 m^3
@@ -520,6 +523,12 @@ def run_level_profiles(level: np.ndarray, counted: np.ndarray, capture: np.ndarr
     return found
 
 
+def _carried_area_fields(profiles: list[profileData], area_fields: tuple[str, ...]) -> tuple[str, ...]:
+    """The area measures of `area_fields` that at least one profile carries (the first one if none does)."""
+    carried = tuple(f for f in area_fields if np.isfinite(_field_values(profiles, f)).any())
+    return carried or tuple(area_fields[:1])
+
+
 def mass_balance_table(profiles: list[profileData], area_fields: tuple[str, ...] = BALANCE_AREA_FIELDS
                        ) -> list[dict]:
     """The mass balance per run and belt-speed level, as rows — the numbers behind `mass_balance_lines`.
@@ -531,8 +540,10 @@ def mass_balance_table(profiles: list[profileData], area_fields: tuple[str, ...]
     volume `measured_l[field]` and the balance `balance[field]` (%). The whole-run row also holds
     `level_range[field]`: the lowest and highest balance among the run's levels with at least
     `BALANCE_MIN_LEVEL_BELT_M` of belt — how flat the balance is over the belt speed, which does not depend on
-    how well the pump flow is known.
+    how well the pump flow is known. An area measure that no profile of the list carries is left out (a
+    one-laser run has no `areaTopDown`; the first measure is always kept).
     """
+    area_fields = _carried_area_fields(profiles, area_fields)
     capture = capture_ids(profiles)
     seg = _segment_mask(profiles)
     printing = printing_mask(profiles)
@@ -569,24 +580,29 @@ def mass_balance_lines(profiles: list[profileData], area_fields: tuple[str, ...]
                        ) -> list[str]:
     """`mass_balance_table` as text lines to print: per run a header, one line per belt-speed level (belt
     length, pumped litres, and per area measure the measured litres and the balance in %), the whole run, and
-    the range of the level balances."""
+    the range of the level balances. Each run shows the area measures IT carries: a one-laser run
+    `areaShoelace | areaSimpson`, a three-sensor twin `areaShoelace | areaTopDown` (merged | one-laser)."""
     lines: list[str] = []
-    head = f"{'speed m/s':>10s} {'belt m':>7s} {'pumped L':>9s}" + "".join(
-        f" | {field + ' L':>16s} {'balance %':>9s}" for field in area_fields)
-    new_run = True  # the next row starts a run: write its header first
-    for r in mass_balance_table(profiles, area_fields):
-        if new_run:
-            lines += [f"Mass balance {r['run'] or '(untagged run)'}: measured filament volume / pumped volume",
-                      head]
-        new_run = r["level"] is None  # the whole-run row closes a run
-        name = "whole run" if r["level"] is None else f"{r['level']:g}"
-        lines.append(f" {name:>9s} {r['belt_m']:7.2f} {r['pumped_l']:9.3f}" + "".join(
-            f" | {r['measured_l'][f]:16.3f} {r['balance'][f]:9.1f}" for f in area_fields))
-        if r["level"] is None:
-            spread = "; ".join(f"{f} {r['level_range'][f][0]:.1f} - {r['level_range'][f][1]:.1f} %"
-                               for f in area_fields)
-            lines += [f"   balance over the speed levels with >= {BALANCE_MIN_LEVEL_BELT_M:g} m of belt: {spread}",
-                      ""]
+    capture = capture_ids(profiles)
+    for run in np.unique(capture):   # run by run: the runs of a list are independent, and their columns may differ
+        own = [profiles[int(i)] for i in np.flatnonzero(capture == run)]
+        fields = _carried_area_fields(own, area_fields)   # a measure the run does not carry is not a column
+        head = f"{'speed m/s':>10s} {'belt m':>7s} {'pumped L':>9s}" + "".join(
+            f" | {field + ' L':>16s} {'balance %':>9s}" for field in fields)
+        new_run = True  # the next row starts the run: write its header first
+        for r in mass_balance_table(own, fields):
+            if new_run:
+                lines += [f"Mass balance {r['run'] or '(untagged run)'}: measured filament volume / pumped volume",
+                          head]
+            new_run = r["level"] is None  # the whole-run row closes a run
+            name = "whole run" if r["level"] is None else f"{r['level']:g}"
+            lines.append(f" {name:>9s} {r['belt_m']:7.2f} {r['pumped_l']:9.3f}" + "".join(
+                f" | {r['measured_l'][f]:16.3f} {r['balance'][f]:9.1f}" for f in fields))
+            if r["level"] is None:
+                spread = "; ".join(f"{f} {r['level_range'][f][0]:.1f} - {r['level_range'][f][1]:.1f} %"
+                                   for f in fields)
+                lines += [f"   balance over the speed levels with >= {BALANCE_MIN_LEVEL_BELT_M:g} m of belt: "
+                          f"{spread}", ""]
     return lines
 
 

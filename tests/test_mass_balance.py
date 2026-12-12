@@ -97,7 +97,9 @@ def test_the_table_lists_every_speed_level_and_the_whole_run() -> None:
     rows = mass_balance_table(a + b)
     assert [(r["run"], r["level"]) for r in rows] == [("A", 0.1), ("A", 0.2), ("A", None), ("B", 0.1), ("B", None)]
     first, second, whole = rows[:3]
-    for field in BALANCE_AREA_FIELDS:
+    assert tuple(first["balance"]) == ("areaShoelace", "areaSimpson")   # the measures a one-laser run carries
+    assert set(first["balance"]) < set(BALANCE_AREA_FIELDS)             # `areaTopDown` is a three-sensor twin's
+    for field in first["balance"]:
         assert first["balance"][field] == pytest.approx(100.0, abs=0.1)
         assert second["balance"][field] == pytest.approx(200.0, abs=0.1)
         assert whole["balance"][field] == pytest.approx(150.0, abs=0.2)   # the same pumped volume on both levels
@@ -174,3 +176,14 @@ def test_the_cumulative_plot_adds_up_to_the_volumes_of_the_printing_profiles() -
     plt.close("all")
     assert plot_mass_balance(a, time_unit="s", show=False)._mass_balance._run_radio is None  # one run: no radio
     plt.close("all")
+
+
+def test_an_area_measure_no_profile_carries_gets_no_column() -> None:
+    run = _run("A", "X", 0.0, [(0.1, 2000)])
+    head = mass_balance_lines(run)[1]                           # a one-laser run: the two top-down measures
+    assert "areaShoelace" in head and "areaSimpson" in head and "areaTopDown" not in head
+    for p in run:                                               # a three-sensor twin: merged area + the top-down one
+        p.areaTopDown, p.areaSimpson = (p.areaShoelace / 0.93 if p.isSegment else np.nan), np.nan
+    lines = mass_balance_lines(run)
+    assert "areaTopDown" in lines[1] and "areaSimpson" not in lines[1]
+    assert "areaShoelace 100.0 - 100.0 %; areaTopDown 107.5 - 107.5 %" in lines[-2]
