@@ -12,7 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from dataAnalysisSetup import PLC_FEATURES, sensor_features  # noqa: E402
+from dataAnalysisSetup import PLC_FEATURES, sensor_features, sensor_view_loader  # noqa: E402
 from featureComparison import FeatureComparisonPlot  # noqa: E402
 from featurePlcTrends import DEFAULT_FEATURES, FeaturePlcPlot  # noqa: E402
 from plcData import ALL_PLC_COLUMNS  # noqa: E402
@@ -64,6 +64,13 @@ def test_the_cells_offer_the_sensor_fields_only_with_a_twin_among_the_runs() -> 
     assert sensor_features(("MayExp1", "Exp1Ok", "Exp1Good")) == ()
     assert sensor_features(("Exp1Good_3L",)) == SENSOR_FEATURES
     assert sensor_features(("Exp1Good", "Exp1Good_3L")) == SENSOR_FEATURES   # next to its one-laser run too
+
+
+def test_the_sensor_view_button_is_offered_only_for_three_sensor_captures() -> None:
+    assert sensor_view_loader(("MayExp1",)) is None                  # one sensor: no button in the 3D view
+    loader = sensor_view_loader(("MayExp1", "Exp1Good"))             # nothing is read until it is called
+    assert callable(loader) and loader("MayExp1") is None            # ... and a run without side sensors has none
+    assert callable(sensor_view_loader(("Exp1Good_3L",)))
 
 
 def test_the_heat_map_keeps_the_sensor_fields_behind_one_button() -> None:

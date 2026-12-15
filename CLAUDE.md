@@ -86,8 +86,10 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
   **three-sensor twin**: key `<run>_3L` (`datasetConfig.THREE_SENSOR_SUFFIX`), built by `get_experiment` from
   the run's entry, processed by the same pipeline with the merge as one extra step, stored in its own cache
   `<raw>_processed3.h5` with the same field names (`areaShoelace` / `widthOuter` are then the merged values,
-  `areaTopDown` / `widthTopDown` the one-laser ones). The one-laser caches are never written by it; a twin key
-  goes wherever a run key goes (`ACTIVE`, `ACTIVE_RUNS`, the command line). The fields only a twin carries
+  `areaTopDown` / `widthTopDown` the one-laser ones). The twin's cache also keeps the side sensors' own frames
+  with their pairing and transform (group `/sides`; `sensorMerge.save_sides` / `load_sides`), so the views that
+  show them load in seconds instead of reading the raw capture (about 45 s). The one-laser caches are never
+  written by it; a twin key goes wherever a run key goes (`ACTIVE`, `ACTIVE_RUNS`, the command line). The fields only a twin carries
   (`profile3Dplotting.SENSOR_FEATURES`: the two top-down values, `contactWidth`, `sideViews`, `isLifted`,
   `mergeMismatch`) are offered in the plots only when a twin is among the runs shown — the workbench cells add
   `dataAnalysisSetup.sensor_features()` to their feature lists (selector group "Sensors"; in the heat map one

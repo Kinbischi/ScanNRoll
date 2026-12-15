@@ -18,6 +18,9 @@ _OPTIONAL_POINT_FIELDS = ("pointSensor",)
 # a cache holds one run, and its file attributes say which.
 _RUN_TAG_FIELDS = ("experiment", "material")
 _NO_POINTS = np.empty(0)  # x / z of a profile loaded with `scalars_only` (one shared, empty array)
+# Group of a three-sensor twin's cache that holds the side sensors' own frames (`save_side_frames`). It is read
+# only on request (`load_side_frames`): `load_profiles` never touches it, so loading a cache stays as fast.
+SIDES_GROUP = "sides"
 
 
 def _gzip(arr: np.ndarray) -> "str | None":
@@ -302,6 +305,11 @@ class SensorFrames:
         n = int(self.lengths[i])
         return self.x[i, :n].astype(float), self.z[i, :n].astype(float)
 
+    def window(self, start: int, stop: int) -> "SensorFrames":
+        """The frames [start:stop) as `SensorFrames` of their own (views of the same arrays, nothing copied)."""
+        return SensorFrames(ip=self.ip, frame_id=self.frame_id[start:stop], arrival=self.arrival[start:stop],
+                            lengths=self.lengths[start:stop], x=self.x[start:stop], z=self.z[start:stop])
+
 
 def _attr_text(value: object) -> str:
     """An HDF5 string attribute as str (h5py returns bytes or str depending on how it was written)."""
@@ -358,3 +366,60 @@ def load_side_sensors(fileName: str, centre_ip: str, side_ips: tuple[str, ...]
           + f" (centre {len(centre_id)})")
     return np.array(centre_id, dtype=np.int64), np.array(centre_arrival, dtype=float), frames
 
+
+def save_side_frames(fileName: str, centre_frame_id: np.ndarray,
+                     sides: "dict[str, tuple[SensorFrames, dict[str, float]]]") -> None:
+    """Add the side sensors' frames to an existing processed cache (a three-sensor twin's), so that what shows
+    them — the cross-section viewer, the side layers of the 3D view — need not read the raw capture again
+    (one group per profile there: about 45 s per run; here a few large tables: a second or two).
+
+    - `/sides/centre_frame_id` — `[N]` int64: the centre sensor's frame counter of every cache row. It is what
+      pairs a side frame with a row (`sensorMerge.pair_frames`).
+    - `/sides/<name>/frame_id`, `arrival`, `lengths`, `x`, `z` — one side sensor's frames as in `SensorFrames`:
+      the points in the sensor's own raw frame and integer units, padded to one matrix. The group's attributes
+      hold the sensor's IP and whatever the second tuple entry gives (its alignment; plain numbers).
+
+    A `/sides` group that is already there is replaced. Everything else in the file is left as it is.
+    """
+    with h5py.File(fileName, "a") as f:
+        if f.attrs.get("layout") != "columnar":
+            raise ValueError(f"{fileName} is not a processed cache — the side sensors are added to one")
+        if SIDES_GROUP in f:
+            del f[SIDES_GROUP]
+        group = f.create_group(SIDES_GROUP)
+        centre_frame_id = np.asarray(centre_frame_id, dtype=np.int64)
+        group.create_dataset("centre_frame_id", data=centre_frame_id, compression=_gzip(centre_frame_id))
+        for name, (frames, attrs) in sides.items():
+            sub = group.create_group(name)
+            sub.attrs["ip"] = frames.ip
+            for key, value in attrs.items():
+                sub.attrs[key] = value
+            for field, array in (("frame_id", frames.frame_id), ("arrival", frames.arrival),
+                                 ("lengths", frames.lengths), ("x", frames.x), ("z", frames.z)):
+                # byte shuffle: the points are 16-bit integers that change little from one to the next
+                sub.create_dataset(field, data=array, compression=_gzip(array), shuffle=array.size > 0)
+    print(f"Added the side sensors ({', '.join(f'{name}: {len(frames)} frames' for name, (frames, _) in sides.items())})"
+          f" to {fileName}")
+
+
+def load_side_frames(fileName: str) -> "tuple[np.ndarray, dict[str, tuple[SensorFrames, dict]]] | None":
+    """Read what `save_side_frames` wrote: `(centre_frame_id, {name: (SensorFrames, attributes)})`.
+
+    None if the cache holds no side sensors — a one-laser cache, or a three-sensor twin processed before they
+    were stored (process it again to add them)."""
+    with h5py.File(fileName, "r") as f:
+        if SIDES_GROUP not in f:
+            return None
+        group = cast("h5py.Group", f[SIDES_GROUP])
+        centre_frame_id = cast("h5py.Dataset", group["centre_frame_id"])[...]
+        sides: dict[str, tuple[SensorFrames, dict]] = {}
+        for name in group:
+            sub = group[name]
+            if not isinstance(sub, h5py.Group):
+                continue
+            attrs = {key: sub.attrs[key] for key in sub.attrs if key != "ip"}
+            frames = SensorFrames(ip=_attr_text(sub.attrs["ip"]), frame_id=sub["frame_id"][...],
+                                  arrival=sub["arrival"][...], lengths=sub["lengths"][...],
+                                  x=sub["x"][...], z=sub["z"][...])
+            sides[name] = (frames, attrs)
+    return centre_frame_id, sides

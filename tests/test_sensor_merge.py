@@ -15,16 +15,15 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from datasetConfig import LEFT_SENSOR_IP, RIGHT_SENSOR_IP, THREE_SENSOR_SUFFIX, get_experiment  # noqa: E402
-from profile3Dplotting import SENSOR_CLOUD_COLOURS, plottingClass  # noqa: E402
 from profileLoading import SensorFrames, load_profiles, load_side_sensors, save_profiles  # noqa: E402
 from profilePointsClass import profileData  # noqa: E402
 from profileProcessingAlgorithms import (  # noqa: E402
     measure_filament_area, measure_filament_height, width_from_filament_edges,
 )
 from sensorMerge import (  # noqa: E402
-    SENSOR_CODES, SideSensor, align_side_sensors, compare_setups, estimate_frame_lag, fit_sensor_transform,
-    merge_attributes, merge_profile, merge_profiles, merge_summary_lines, pair_frames, sensor_check_lines,
-    side_profiles,
+    SENSOR_CODES, SIDE_STORE_MARGIN, SideSensor, align_side_sensors, compare_setups, estimate_frame_lag,
+    fit_sensor_transform, load_sides, merge_attributes, merge_profile, merge_profiles, merge_summary_lines,
+    pair_frames, save_sides, sensor_check_lines, side_profiles,
 )
 from sensorOverlay import _frame_choices, plot_sensor_overlay  # noqa: E402
 
@@ -332,23 +331,6 @@ def test_the_viewer_offers_the_frame_the_merge_pairs_on_a_slow_belt(rig) -> None
     plt.close(fig)
 
 
-def test_the_three_clouds_get_a_layer_each() -> None:
-    view = object.__new__(plottingClass)   # no window: only what is handed to the layer toggles is looked at
-    view._straight_length = float("inf")
-    drawn, toggles = [], []
-    view.plot = lambda profiles, subject, colour, **step: (drawn.append((len(profiles), subject, colour, step))
-                                                           or object())
-    view.add_layer_toggles = lambda layers: toggles.extend(layers)
-    centre = [profileData(f"p{i}", np.zeros(3), np.zeros(3)) for i in range(4)]
-    sides = {"left": centre, "right": centre}
-    view.plot_sensor_clouds(centre, sides, profile_step=2, point_step=3)
-    assert [name for name, *_ in toggles] == ["centre", "left", "right"]
-    assert [colour for _, _, colour, _ in toggles] == [SENSOR_CLOUD_COLOURS[n] for n in ("centre", "left", "right")]
-    assert all(on for *_, on in toggles)
-    assert drawn[0] == (4, "profile", SENSOR_CLOUD_COLOURS["centre"], {"profile_step": 2, "point_step": 3})
-    assert len(view.pathPoints) == 4
-
-
 def test_a_side_sensor_object_keeps_its_parts(rig) -> None:
     centre, centre_id, centre_arrival, frames = rig
     sensors = align_side_sensors(centre, centre_id, centre_arrival, frames, (LEFT_SENSOR_IP, RIGHT_SENSOR_IP))
@@ -519,6 +501,89 @@ def test_the_merged_cloud_survives_the_cache(tmp_path) -> None:
     some[1].pointSensor = None
     with pytest.raises(ValueError, match="all or on none"):
         save_profiles(some, str(tmp_path / "mixed.h5"))
+
+
+def test_the_side_sensors_come_back_from_the_twins_cache(tmp_path, rig) -> None:
+    centre, centre_id, centre_arrival, frames = rig
+    sensors = align_side_sensors(centre, centre_id, centre_arrival, frames, (LEFT_SENSOR_IP, RIGHT_SENSOR_IP))
+    sensors["left"].frame_lag = -0.8             # as on the rig: the merge pairs the left frame of the trigger before
+    merged = merge_profiles(centre, sensors)
+    first, last = 30, 200                        # the cache holds the rows the PLC log covers, not every frame
+    path = str(tmp_path / "twin_processed3.h5")
+    save_profiles(merged[first:last], path, kind="processed")
+    assert load_sides(path) is None              # a twin written before the side sensors were stored
+    save_sides(path, sensors, first, last)
+
+    back = load_sides(path)
+    assert back is not None and list(back) == ["left", "right"]
+    for name, sensor in sensors.items():
+        again = back[name]
+        assert again.frames.ip == sensor.frames.ip and again.pairing.partner.shape[0] == last - first
+        assert again.merge_lag == sensor.merge_lag and again.frame_lag == sensor.frame_lag
+        assert again.transform == sensor.transform and again.pairing.agreement == sensor.pairing.agreement
+        for lag in (-1, 0, 1):                   # the same frames pair with every row, the neighbours included
+            want, got = sensor.pairing.lagged(lag)[first:last], again.pairing.lagged(lag)
+            assert np.array_equal(want >= 0, got >= 0)
+            for row in (0, 77, last - first - 1):
+                if want[row] >= 0:
+                    assert np.array_equal(sensor.frames.points(int(want[row]))[1],
+                                          again.frames.points(int(got[row]))[1])
+        # only the frames these rows can pair with are stored, with a few to spare
+        assert len(again.frames) <= (last - first) + 2 * SIDE_STORE_MARGIN + 1 < len(sensor.frames)
+    assert back["right"].pairing.partner[150 - first] == -1          # a dropped frame stays dropped
+    assert sensor_check_lines(back, 0.0)[0].split("|")[1:] == sensor_check_lines(sensors, 0.0)[0].split("|")[1:]
+    # merging the cache's own centre rows with the sensors from the cache gives the twin's outlines again
+    again_merged = merge_profiles(centre[first:last], back)
+    assert all(np.array_equal(a.x, b.x) and np.array_equal(a.z, b.z)
+               for a, b in zip(again_merged, merged[first:last]))
+    # the profiles are read as before, and adding the side sensors again replaces them
+    assert len(load_profiles(path)) == last - first
+    save_sides(path, sensors, first, last)
+    with h5py.File(path, "r") as f:
+        assert sorted(f["sides"]) == ["centre_frame_id", "left", "right"] and "x" in f["sides/left"]
+    with pytest.raises(ValueError, match="not a processed cache"):
+        raw_like = str(tmp_path / "raw.h5")
+        h5py.File(raw_like, "w").close()
+        save_sides(raw_like, sensors, first, last)
+
+
+def test_raw_of_a_twin_is_what_the_centre_sensor_recorded(tmp_path, rig) -> None:
+    import os
+    from dataclasses import replace
+
+    import dataAnalysisSetup as setup
+    from profileLoading import read_file_attrs
+    from profileProcessingAlgorithms import unlevel_profiles
+
+    centre, centre_id, centre_arrival, frames = rig
+    sensors = align_side_sensors(centre, centre_id, centre_arrival, frames, (LEFT_SENSOR_IP, RIGHT_SENSOR_IP))
+    merged = merge_profiles(centre, sensors)
+    run = replace(get_experiment("Exp1Good"), key="Fake", raw_file=str(tmp_path / "fake.h5"))
+    twin = replace(run, key="Fake" + THREE_SENSOR_SUFFIX, three_sensor=True)
+    attrs = {"kind": "processed", "source_file": run.raw_file, "raw_start": 0, "raw_end": len(centre),
+             "level_angle": 0.01, "level_offset": 5.0}
+    save_profiles(centre, run.processed_file, **attrs)
+    save_profiles(merged, twin.processed_file, **attrs)
+    twin_profiles, twin_attrs = load_profiles(twin.processed_file), read_file_attrs(twin.processed_file)
+    recorded = unlevel_profiles(centre, 0.01, 5.0)       # the centre sensor's profiles before the levelling
+
+    raw = setup._raw_profiles(twin, twin_profiles, twin_attrs)
+    assert len(raw) == len(centre)
+    assert all(a.x.shape == b.x.shape and np.allclose(a.x, b.x) and np.allclose(a.z, b.z)
+               for a, b in zip(raw, recorded))
+    assert any(len(r.x) != len(m.x) for r, m in zip(raw, twin_profiles))   # not the merged cloud taken back
+    thinned = setup._raw_profiles(twin, twin_profiles[::4], twin_attrs, step=4)   # the caller kept every 4th
+    assert len(thinned) == len(twin_profiles[::4]) and np.allclose(thinned[5].z, recorded[20].z)
+    # a one-laser run: its own profiles taken back, as before
+    own = setup._raw_profiles(run, load_profiles(run.processed_file), read_file_attrs(run.processed_file))
+    assert np.allclose(own[20].x, recorded[20].x) and np.allclose(own[20].z, recorded[20].z)
+    # the centre sensor's own profiles are also what the 3D view's "centre sensor" layer of a twin shows
+    assert len(setup._centre_profiles(twin, twin_attrs)) == len(centre)
+    # without a one-laser cache of the same profiles the merged cloud is taken back (and a line says so)
+    os.remove(run.processed_file)
+    assert setup._centre_profiles(twin, twin_attrs) is None
+    fallback = setup._raw_profiles(twin, twin_profiles, twin_attrs)
+    assert [len(r.x) for r in fallback] == [len(m.x) for m in twin_profiles]
 
 
 def test_the_comparison_names_what_changed_and_what_did_not() -> None:

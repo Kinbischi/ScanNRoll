@@ -151,8 +151,9 @@ Your copy is read-only towards GitHub (you can pull, not push), so you cannot br
   the analysis reads the **centre** one. The two side sensors look at the same laser line from about 46° on
   either side and see the flanks of the bead down to the floor; `sensorMerge.py` pairs their frames with the
   centre's (by the sensors' frame counters — their clocks are not reliable between sensors) and aligns them
-  to the centre frame, merges the three views into one outline per profile, and two workbench cells show
-  it (2D cross-sections with the merged outline and, on a button, the run's numbers; 3D clouds). The merged result is stored
+  to the centre frame, merges the three views into one outline per profile, and the workbench shows it in
+  2D (the cross-section viewer cell: the three views with the merged outline and, on a button, the run's
+  numbers) and in 3D (the preprocessing cell: "load sensor views", then the ticks "centre sensor" / "left sensor" / "right sensor"). The merged result is stored
   as the run's **three-sensor twin**: key `<run>_3L` (e.g. `Exp1Good_3L`), processed with
   `python profileProcessing.py Exp1Good_3L` into its own cache `<raw>_processed3.h5`; the one-laser cache
   stays as it is, and a twin key works wherever a run key does. With a twin among the runs shown, the plots

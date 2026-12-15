@@ -19,6 +19,10 @@ to the floor — what the top-down view hides. This module pairs the frames and 
    visible point the outline follows the side sensor's sight line), so the merged area is an upper bound — a
    much tighter one than the top-down view's.
 
+A three-sensor twin's cache keeps the side sensors as they were paired and aligned for its merge (`save_sides`),
+and `load_sides` rebuilds them from it — what the views that show the side sensors use, instead of reading the
+raw capture again.
+
 Units: profile units (1 unit = 0.01 mm) and degrees, like the rest of the pipeline.
 """
 import copy
@@ -28,7 +32,7 @@ from dataclasses import dataclass, field, fields
 import numpy as np
 from scipy.optimize import least_squares
 
-from profileLoading import SensorFrames, load_side_sensors
+from profileLoading import SensorFrames, load_side_frames, load_side_sensors, save_side_frames
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (
     PROFILE_UNITS_TO_MM, get_baseline_from_profileBorder, measure_filament_area, measure_filament_height,
@@ -85,6 +89,10 @@ MIN_CHAIN_POINTS = 8           # a side sensor's piece of the outline needs at l
 MAX_HANDOVER_MISMATCH = 150.0  # side and centre must agree within this where one takes over (units; 1.5 mm), else
                                # the side is not used for that profile
 MAX_CROSSING_SEGMENTS = 25     # how far up from the two floor contacts a crossing of the lower ends is looked for
+
+# --- the side sensors in a twin's cache ---
+SIDE_STORE_MARGIN = LAG_MAX_FRAMES + 3   # side frames kept before / after those the cache rows pair with: room for
+                                         # the frame the merge pairs and the neighbours the viewer offers
 
 
 @dataclass
@@ -792,6 +800,64 @@ def merge_attributes(sensors: dict[str, SideSensor]) -> dict[str, float]:
                       prefix + "paired_share": sensor.pairing.paired_share,
                       prefix + "frame_lag": sensor.frame_lag, prefix + "frame_used": float(sensor.merge_lag)})
     return attrs
+
+
+def save_sides(cache_file: str, sensors: dict[str, SideSensor], first: int, last: int) -> None:
+    """Store a run's side sensors in its three-sensor twin's cache, so they can be had again without the raw
+    capture (`load_sides`): each sensor's frames in its own raw frame, with its pairing, transform and frame lag.
+
+    The cache holds the centre profiles [first:last) of the list the sensors were aligned with (the pipeline
+    drops the profiles the PLC log does not cover). Only the side frames those rows can pair with are stored,
+    with `SIDE_STORE_MARGIN` frames to spare at either end.
+    """
+    centre_id = None
+    stored: dict[str, tuple[SensorFrames, dict[str, float]]] = {}
+    for name, sensor in sensors.items():
+        pairing, t = sensor.pairing, sensor.transform
+        centre_id = pairing._centre_id[first:last]
+        paired = pairing.partner[first:last]
+        paired = paired[paired >= 0]
+        low = max(0, int(paired.min()) - SIDE_STORE_MARGIN) if paired.size else 0
+        high = min(len(sensor.frames), int(paired.max()) + SIDE_STORE_MARGIN + 1) if paired.size else 0
+        stored[name] = (sensor.frames.window(low, high), {
+            "counter_offset": pairing.counter_offset, "counter_step": pairing.counter_step,
+            "agreement": pairing.agreement, "angle_deg": t.angle_deg, "tx": t.tx, "tz": t.tz,
+            "top_bias": t.top_bias, "top_residual": t.top_residual, "floor_bias": t.floor_bias,
+            "floor_residual": t.floor_residual, "pairs": t.pairs, "frame_lag": sensor.frame_lag,
+            "lag_agreement": sensor.lag_agreement})
+    if centre_id is None:
+        raise ValueError("no side sensors to store")
+    save_side_frames(cache_file, centre_id, stored)
+
+
+def load_sides(cache_file: str) -> "dict[str, SideSensor] | None":
+    """The side sensors of a three-sensor twin, rebuilt from its cache (`save_sides`) — paired with the cache's
+    rows and aligned exactly as they were when the twin was merged (the transform and the frame lag are the
+    stored ones, nothing is fitted again). A second or two instead of reading the raw capture.
+
+    None if the cache holds no side sensors (a twin processed before they were stored, or a one-laser cache).
+    """
+    loaded = load_side_frames(cache_file)
+    if loaded is None:
+        return None
+    centre_id, stored = loaded
+    sensors: dict[str, SideSensor] = {}
+    for name in SIDE_NAMES:
+        if name not in stored:
+            continue
+        frames, a = stored[name]
+        pairing = FramePairing(partner=np.empty(0, dtype=np.int64), counter_offset=int(a["counter_offset"]),
+                               counter_step=int(a["counter_step"]), agreement=float(a["agreement"]),
+                               _centre_id=np.asarray(centre_id, dtype=np.int64),
+                               _position={int(v): i for i, v in enumerate(frames.frame_id)})
+        pairing.partner = pairing.lagged(0)
+        transform = SensorTransform(angle_deg=float(a["angle_deg"]), tx=float(a["tx"]), tz=float(a["tz"]),
+                                    top_bias=float(a["top_bias"]), top_residual=float(a["top_residual"]),
+                                    floor_bias=float(a["floor_bias"]), floor_residual=float(a["floor_residual"]),
+                                    pairs=int(a["pairs"]))
+        sensors[name] = SideSensor(name=name, frames=frames, pairing=pairing, transform=transform,
+                                   frame_lag=float(a["frame_lag"]), lag_agreement=float(a["lag_agreement"]))
+    return sensors or None
 
 
 def _scalar_values(profiles: list[profileData], name: str) -> "np.ndarray | None":

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import cast
@@ -11,6 +12,8 @@ from vtkmodules.util.numpy_support import numpy_to_vtk
 from vtkmodules.vtkCommonDataModel import vtkCellArray
 from segmentShape import _SECTION_BODY, _SECTION_RUPTURE
 
+logger = logging.getLogger(__name__)
+
 # Print-path layout (profile units, 1 unit = 0.01 mm), see compute_print_path_and_angle. "snake" folds the long
 # along-track strip into rows: straights of PATH_STRAIGHT_LENGTH joined by semicircular U-turns of PATH_TURN_RADIUS
 # (each row offset by 2 x radius); "linear" lays every profile along one straight strip (an endless straight).
@@ -18,12 +21,19 @@ PATH_TURN_RADIUS = 5000.0      # U-turn radius (50 mm)
 PATH_STRAIGHT_LENGTH = 80000   # straight length between U-turns (800 mm)
 PATH_LAYOUTS = ("snake", "linear")  # plottingClass(path=...) choices
 
-# Cloud colour per sensor of a three-sensor capture (plot_sensor_clouds): the same red / blue / green as the 2D
-# cross-section viewer (sensorOverlay) and rawProfileViewer.
+# Cloud colour per sensor of a three-sensor capture: the same red / blue / green as the 2D cross-section viewer
+# (sensorOverlay) and rawProfileViewer.
 SENSOR_CLOUD_COLOURS: dict[str, str] = {"centre": "#d62728", "left": "#1f77b4", "right": "#2ca02c"}
 # `profileData.pointSensor` code of each sensor in a three-sensor twin's merged cloud (as sensorMerge.SENSOR_CODES)
 SENSOR_LAYER_CODES: dict[str, int] = {"centre": 0, "left": 1, "right": 2}
 SENSOR_TINT_LAYER = "by sensor"   # preprocessing view: the tick that colours a twin's points by their sensor
+# Preprocessing view of a three-sensor capture: one layer per sensor with everything that sensor sees (not only
+# the points a merge kept), in the sensor's colour. They are loaded per run, on request — the button
+# SENSOR_LOAD_LABEL stands in their place until then (`plottingClass.plot_preprocessing(sensor_views=...)`).
+SENSOR_VIEW_LAYERS: dict[str, str] = {"centre": "centre sensor", "left": "left sensor", "right": "right sensor"}
+SENSOR_LOAD_LABEL = "load sensor views"
+SENSOR_NONE_LABEL = "no side sensors in this run"
+SENSOR_VIEW_OWN_CLOUD = ("floor", "filament")   # a one-laser run's own layers that ARE the centre sensor's view
 
 # segmentSection phase codes (set by segmentShape.measure_segment_shape, on KEPT segments only) by display name, in
 # along-segment order; the start ramp and the body->rupture shoulder carry no code ("unclassified").
@@ -323,6 +333,9 @@ class _PreprocessingRun:
     label: str      # run key ("" for an untagged list)
     material: str   # material label, shown in the title next to the run
     bounds: tuple   # (xmin, xmax, ymin, ymax, zmin, zmax) of its actors
+    path_points: list = field(default_factory=list, repr=False)  # its print path (one point per profile) and
+    rotations: list = field(default_factory=list, repr=False)    # tilts: where a layer added later is drawn
+    sensor_views: "bool | None" = None  # its sensor-view layers: None = not asked for, True = loaded, False = none
 
 
 class plottingClass:
@@ -509,6 +522,8 @@ class plottingClass:
         """
         x, n = 12, len(layers)
         self._toggle_buttons = []  # keep the widget refs alive for the lifetime of the plotter
+        self._toggle_labels = []   # the checkboxes' text labels, in the same order
+        self._layer_labels = [label for label, *_ in layers]
         self._layer_on = [bool(on) for _, _, _, on, *_ in layers]   # per layer: its checkbox state (all runs)
         # per run, per layer: {"actors", "covers"}; read by _apply_layer_visibility
         self._layer_sets = [[{"actors": _actor_list(actors), "covers": _actor_list(more[0] if more else None),
@@ -523,7 +538,8 @@ class plottingClass:
                 position=(x, y), size=size, color_on="green", color_off="grey")
             self._toggle_buttons.append(widget)
             # shadow keeps a pale label (yellow / grey) legible against a light background
-            self.plotter.add_text(label, position=(x + size + 6, y + 4), font_size=12, color=colour, shadow=True)
+            self._toggle_labels.append(self.plotter.add_text(label, position=(x + size + 6, y + 4), font_size=12,
+                                                             color=colour, shadow=True))
         self._apply_layer_visibility()
 
     def _make_toggle_callback(self, index: int):
@@ -540,11 +556,15 @@ class plottingClass:
         for run, layers in enumerate(self._layer_sets):
             shown = run == self._layer_run
             covered = {id(a) for layer, on in zip(layers, self._layer_on) if on for a in layer["covers"]}
+            colours: dict = {}   # actor id -> (actor, colour): its own, or the tint of a ticked layer that recolours it
             for layer, on in zip(layers, self._layer_on):
                 for a in layer["actors"]:
                     a.SetVisibility(shown and on and id(a) not in covered)
                 for a, own_colour, tint in layer.get("tints", ()):   # recolour in place while the layer is ticked
-                    a.GetProperty().SetColor(*(tint if on else own_colour))
+                    if on or id(a) not in colours:
+                        colours[id(a)] = (a, tint if on else own_colour)
+            for a, colour in colours.values():
+                a.GetProperty().SetColor(*colour)
 
     def _show_layer_run(self, index: int) -> None:
         """Show another prebuilt run's layers in place of the current one, keeping the layer checkboxes and the
@@ -553,12 +573,15 @@ class plottingClass:
             return
         self._layer_run = index
         self._run_index, self._run = index, self._runs[index]
+        self._update_sensor_controls()
         self._apply_layer_visibility()
         self._set_run_label()
         self.plotter.render()
 
     def plot_preprocessing(self, runs: "Iterable[tuple[list[profileData], list[profileData]]]",
-                           profile_step: int = 1, point_step: int = 1) -> None:
+                           profile_step: int = 1, point_step: int = 1,
+                           sensor_views: "Callable[[str], dict[str, list[profileData]] | None] | None" = None
+                           ) -> None:
         """The preprocessing view: what the processing did to each profile, as layers a left-edge checkbox shows
         or hides — the raw cloud (before levelling), each profile's floor baseline and the z = 0 reference, the
         floor and the filament points (after levelling; together they are the processed cloud), the segment
@@ -572,21 +595,33 @@ class plottingClass:
         The layers of several runs take a lot of memory, so the caller thins the runs (every n-th profile; see
         `dataAnalysisSetup.iter_runs_with_raw`). `profile_step` / `point_step` subsample the clouds as in `plot`.
         Interactive-window only (buttons need a live VTK interactor).
+
+        `sensor_views` (three-sensor captures): a function that returns, for a run's key, what each of its
+        sensors sees — `{"left": profiles, "right": profiles}`, for a three-sensor twin also `"centre": profiles`
+        — in the run's levelled frame, index-aligned with the run's profiles as given here (an empty profile
+        where there is nothing to draw); or None for a run without side sensors. With it the view gets a button
+        "load sensor views" at the top of the layer column: pressed, it loads them for the run shown and puts
+        the ticks "centre sensor" / "left sensor" / "right sensor" in its place (`_load_sensor_views`). Nothing
+        is read before that, per run (`dataAnalysisSetup.sensor_view_loader`).
         """
         layer_sets: list[list[tuple]] = []
         self._runs = []
+        self._sensor_views = sensor_views
+        self._sensor_point_step = point_step
         for raw, processed in runs:  # one run at a time: its points are only needed while its layers are built
             if not processed:
                 continue
             self.pathPoints, self.rotation_matrices = _path_and_rotations(processed, self._straight_length)
-            layers = self._preprocessing_layers(raw, processed, profile_step, point_step)
+            layers = self._preprocessing_layers(raw, processed, profile_step, point_step,
+                                                sensor_layers=sensor_views is not None)
             actors = [a for _, drawn, *_ in layers for a in _actor_list(drawn)]
             if not actors:  # a run without a single point to draw is left out
                 continue
             layer_sets.append(layers)
             self._runs.append(_PreprocessingRun(label=processed[0].experiment or "",
                                                 material=processed[0].material or "",
-                                                bounds=_union_bounds([a.GetBounds() for a in actors])))
+                                                bounds=_union_bounds([a.GetBounds() for a in actors]),
+                                                path_points=self.pathPoints, rotations=self.rotation_matrices))
         if not layer_sets:
             return  # nothing to draw
         if not any(layer[5] for layers in layer_sets for layer in layers if layer[0] == SENSOR_TINT_LAYER):
@@ -594,6 +629,8 @@ class plottingClass:
             layer_sets = [[layer for layer in layers if layer[0] != SENSOR_TINT_LAYER] for layers in layer_sets]
         self._run_index, self._run = 0, self._runs[0]
         self.add_layer_toggles(layer_sets[0], other_runs=layer_sets[1:])
+        if sensor_views is not None:
+            self._add_sensor_loader()
         if len(self._runs) > 1:  # frame the largest run, so no run is cut off when the runs are switched
             self.plotter.camera_position = self.plotter.get_default_cam_pos()  # the view a first render would pick
             self.plotter.reset_camera(bounds=_union_bounds([run.bounds for run in self._runs]))
@@ -603,10 +640,11 @@ class plottingClass:
         self._set_run_label()
 
     def _preprocessing_layers(self, raw: list[profileData], processed: list[profileData],
-                              profile_step: int, point_step: int) -> list[tuple]:
+                              profile_step: int, point_step: int, sensor_layers: bool = False) -> list[tuple]:
         """One run's preprocessing layers as `add_layer_toggles` takes them — (label, actor(s), label colour,
         shown at start[, actor(s) it replaces while shown]) — drawn on the current print path. Floor + filament
-        are on at the start."""
+        are on at the start. `sensor_layers` puts the three sensor-view layers first (at the top of the column):
+        empty here, they are filled when their run's sensor views are loaded (`_load_sensor_views`)."""
         step = {"profile_step": profile_step, "point_step": point_step}
         # A three-sensor twin's points know their sensor (`pointSensor`): its floor and filament are then drawn as
         # one cloud per sensor, so the "by sensor" tick can recolour them in place — no second copy of the points
@@ -632,7 +670,9 @@ class plottingClass:
         parts = {section: clouds("green", category="profile", section=section)
                  for section in ("unclassified", "body", "rupture")}
         floor = clouds("saddlebrown", category="floor")
+        views = [(label, None, SENSOR_CLOUD_COLOURS[name], False) for name, label in SENSOR_VIEW_LAYERS.items()]
         return [
+            *(views if sensor_layers else []),
             ("raw", self.plot(raw, "profile", "grey", **step), "grey", False),
             ("baseline", self.plot(processed, "baseline", "red"), "red", False),
             ("z=0 ref", self.plot(processed, "zeroBaseline", "yellow"), "yellow", False),
@@ -656,25 +696,90 @@ class plottingClass:
         self._reposition_run_selector()
         self.plotter.render()
 
-    def plot_sensor_clouds(self, centre: list[profileData], sides: dict[str, list[profileData]],
-                           profile_step: int = 1, point_step: int = 1) -> None:
-        """The three sensors of ONE run as three clouds along the belt, each in its own colour, with a
-        left-edge checkbox per sensor: the centre sensor's levelled profiles and the two side sensors' points
-        brought into the same frame (`sensorMerge.side_profiles`). Where the sensors see the same surface the
-        clouds coincide; the side sensors add the flanks of the bead down to the floor.
+    # --- the sensors of a three-sensor capture, each with everything it sees: loaded per run, on request -------
+    def _add_sensor_loader(self, size: int = 26, gap: int = 10) -> None:
+        """The button "load sensor views" of the preprocessing view. It stands in the lowest of the three
+        sensor ticks' places (the top of the layer column, right above the next layer) as long as the run shown
+        has no sensor views loaded."""
+        slot = max(self._layer_labels.index(label) for label in SENSOR_VIEW_LAYERS.values())
+        x, y = 12, 12 + (len(self._layer_labels) - 1 - slot) * (size + gap)
+        self._sensor_button = self.plotter.add_checkbox_button_widget(
+            self._load_sensor_views, value=False, position=(x, y), size=size, color_on="orange", color_off="grey")
+        self._sensor_label = self.plotter.add_text(SENSOR_LOAD_LABEL, position=(x + size + 6, y + 4), font_size=12,
+                                                   color="dimgrey", shadow=True)
+        self._update_sensor_controls()
 
-        `centre` lays out the print path (processed profiles, which carry the belt speed); every list in `sides`
-        ({"left": ..., "right": ...}) is index-aligned with it — an empty profile where a side frame is missing.
-        `profile_step` / `point_step` subsample the clouds as in `plot`. Interactive-window only for the
-        checkboxes.
+    @staticmethod
+    def _set_checkbox_shown(button: object, label: object, shown: bool) -> None:
+        """Show or hide one checkbox with its label (hidden: not drawn and not clickable, see
+        `_hide_one_checkbox`)."""
+        button.GetRepresentation().SetVisibility(shown)  # type: ignore[attr-defined]
+        (button.On if shown else button.Off)()           # type: ignore[attr-defined]
+        if label is not None:
+            label.SetVisibility(shown)                   # type: ignore[attr-defined]
+
+    def _update_sensor_controls(self) -> None:
+        """For the run shown: its three sensor ticks if its sensor views are loaded, else the button "load
+        sensor views" in their place — or a note that this run has none. A no-op without `sensor_views`."""
+        if getattr(self, "_sensor_button", None) is None:
+            return
+        state = self._runs[self._layer_run].sensor_views
+        for label in SENSOR_VIEW_LAYERS.values():
+            j = self._layer_labels.index(label)
+            self._toggle_buttons[j].GetRepresentation().SetState(1 if self._layer_on[j] else 0)
+            self._set_checkbox_shown(self._toggle_buttons[j], self._toggle_labels[j], state is True)
+        self._sensor_button.GetRepresentation().SetState(0)
+        self._set_checkbox_shown(self._sensor_button, None, state is None)
+        self._sensor_label.SetInput(SENSOR_NONE_LABEL if state is False else SENSOR_LOAD_LABEL)
+        self._sensor_label.SetVisibility(state is not True)
+
+    def _load_sensor_views(self, state: bool = True) -> None:
+        """Button handler: load what each sensor sees for the run shown (`sensor_views`), draw each as a layer in
+        its sensor's colour along that run's path, and put the three ticks in the button's place. The camera
+        stays where it is.
+
+        Points that a layer shows and the run's own cloud holds as well are not drawn twice in two colours
+        (that flickers): while a sensor's layer is shown, the run's own points of that sensor take the sensor's
+        colour. For a three-sensor twin those are the merged points it took from that sensor. A one-laser run's
+        own floor and filament ARE the centre sensor's view: "centre sensor" then adds no points, it only
+        colours them.
         """
-        self.pathPoints, self.rotation_matrices = _path_and_rotations(centre, self._straight_length)
-        layers = []
-        for name, profiles in {"centre": centre, **sides}.items():
-            colour = SENSOR_CLOUD_COLOURS.get(name, "grey")
-            actor = self.plot(profiles, "profile", colour, profile_step=profile_step, point_step=point_step)
-            layers.append((name, actor, colour, True))
-        self.add_layer_toggles(layers)
+        run = self._runs[self._layer_run]
+        if run.sensor_views is not None:
+            return
+        self._sensor_label.SetInput("loading the sensor views …")
+        self.plotter.render()
+        try:
+            views = self._sensor_views(run.label) if self._sensor_views is not None else None
+        except (OSError, ValueError, KeyError) as error:   # e.g. the raw capture is not there
+            logger.error("Sensor views of run %s could not be loaded: %s", run.label, error)
+            self._sensor_label.SetInput("sensor views could not be loaded (see the cell's output)")
+            self._sensor_button.GetRepresentation().SetState(0)
+            self.plotter.render()
+            return
+        run.sensor_views = views is not None
+        if views is not None:
+            camera = self.plotter.camera_position
+            self.pathPoints, self.rotation_matrices = run.path_points, run.rotations
+            layers = self._layer_sets[self._layer_run]
+            by_sensor = next((layer["tints"] for layer, label in zip(layers, self._layer_labels)
+                              if label == SENSOR_TINT_LAYER), [])
+            for name, label in SENSOR_VIEW_LAYERS.items():
+                j = self._layer_labels.index(label)
+                colour = pv.Color(SENSOR_CLOUD_COLOURS[name]).float_rgb
+                if name in views:
+                    layers[j]["actors"] = _actor_list(self.plot(views[name], "profile", SENSOR_CLOUD_COLOURS[name],
+                                                                point_step=self._sensor_point_step))
+                    layers[j]["tints"] = [entry for entry in by_sensor if entry[2] == colour]
+                else:   # no view of its own: the run's own cloud is this sensor's (the centre of a one-laser run)
+                    own = [actor for layer, own_label in zip(layers, self._layer_labels)
+                           if own_label in SENSOR_VIEW_OWN_CLOUD for actor in layer["actors"]]
+                    layers[j]["tints"] = [(actor, _actor_colour(actor), colour) for actor in own]
+                self._layer_on[j] = True
+            self.plotter.camera_position = camera
+        self._update_sensor_controls()
+        self._apply_layer_visibility()
+        self.plotter.render()
 
     def plot_feature_heatmap(self, profiles: "list[profileData] | None" = None,
                              features: tuple[str, ...] = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace"),

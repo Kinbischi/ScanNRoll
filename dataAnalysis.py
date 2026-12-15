@@ -3,10 +3,15 @@
 # Several runs (datasetConfig.ACTIVE_RUNS): all prebuilt, ONE shown at a time — switch with the "run" buttons (bottom right).
 # To fit in memory every run is then thinned to every PREPROCESSING_RUNS_STEP-th profile (a kept profile keeps all its
 # points); one run alone (ACTIVE_RUNS empty) is drawn in full. Floor + filament together are the processed cloud.
-from dataAnalysisSetup import PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs_with_raw, profile3Dplotting
+# Three-sensor captures: "load sensor views" (top of the layer column) loads, for the run shown, everything each
+# sensor sees and puts the ticks "centre sensor" (red) / "left sensor" (blue) / "right sensor" (green) in its place (a
+# few seconds). A three-sensor twin (`<run>_3L`) also has "by sensor": its merged points coloured by the sensor they
+# come from. "raw" is always what the centre sensor recorded, before the levelling.
+from dataAnalysisSetup import PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs_with_raw, profile3Dplotting, sensor_view_loader
 PATH_LAYOUT = "snake"  # print-path layout: "snake" (rows joined by U-turns) or "linear" (one straight strip); edit + re-run
 pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE, path=PATH_LAYOUT)
-pl.plot_preprocessing(runs=iter_runs_with_raw(), profile_step=PROFILE_STEP, point_step=POINT_STEP)
+pl.plot_preprocessing(runs=iter_runs_with_raw(), sensor_views=sensor_view_loader(),
+                      profile_step=PROFILE_STEP, point_step=POINT_STEP)
 pl.show()
 
 
@@ -75,22 +80,11 @@ plot_mass_balance(processed, time_unit="min")
 # sensor down to its floor contact; key "o" hides it); the title gives its area next to the top-down area.
 # Button "run numbers" (key "i"): the numbers of the WHOLE run, laid over the strip — how the side sensors pair and fit,
 # how many profiles use the side views, lifted beads, merged area / width against top-down (first press: about 10 s).
-# The ACTIVE run (it must be a three-sensor capture); the first call reads its raw file (about 40 s), then it is cached.
+# The ACTIVE run (it must be a three-sensor capture). The side sensors load from the run's three-sensor cache in a
+# second or two; a run whose twin was processed before 2026-12-14 reads its raw file instead (about 45 s, once per kernel).
 from dataAnalysisSetup import load_sensors, plot_sensor_overlay
 raw, processed, sensors = load_sensors()  # prints how the side sensors pair and align
 plot_sensor_overlay(processed, sensors, raw=raw, title=processed[0].experiment or "")
-
-
-# %% Three sensors, 3D — the three sensors' clouds of ONE run along the belt, a left-edge checkbox per sensor
-# Centre red, left blue, right green, all in the centre sensor's levelled frame: where they see the same surface the
-# clouds coincide, and the side sensors add the flanks of the bead down to the floor.
-# Every SENSOR_VIEW_STEP-th profile is drawn (three clouds are a lot of points); the ACTIVE run, as in the cell above.
-from dataAnalysisSetup import POINT_STEP, SENSOR_VIEW_STEP, VOXEL_SIZE, load_sensors, profile3Dplotting, side_profiles
-raw, processed, sensors = load_sensors()
-pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE, path="snake")
-pl.plot_sensor_clouds(processed, {name: side_profiles(sensor, step=SENSOR_VIEW_STEP) for name, sensor in sensors.items()},
-                      profile_step=SENSOR_VIEW_STEP, point_step=POINT_STEP)
-pl.show()
 
 
 # %% [TUNING — safe to delete] dial the floor/filament split live (shallow copies; pipeline untouched)

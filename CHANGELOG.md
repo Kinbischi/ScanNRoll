@@ -404,6 +404,64 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Three sensors: the side sensors are kept in the three-sensor cache; in 3D they are layers of the
+  preprocessing view, loaded with a button; the cell "Three sensors, 3D" is gone** (2026-12-14;
+  `profileLoading.save_side_frames` / `load_side_frames`, `SensorFrames.window`; `sensorMerge.save_sides` /
+  `load_sides`; `profileProcessing.main`; `dataAnalysisSetup.load_sensors`, `sensor_view_loader`,
+  `_raw_profiles`; `plottingClass.plot_preprocessing(sensor_views=)`; `plot_sensor_clouds` removed).
+  - **Why**: the raw capture stores one group per profile (about 72 000 per run), so reading the two side
+    sensors from it takes about 45 s although they are only about 170 MB of points.
+  - **Cache**: processing a twin (which reads the side sensors anyway) now also writes them into the twin's
+    cache, in a group `/sides`: each side sensor's frames in its own raw frame, with its pairing, transform
+    and frame lag, for the profiles the cache holds. `load_profiles` does not read that group, so loading a
+    cache is as fast as before; `sensorMerge.load_sides` rebuilds the paired and aligned side sensors from it,
+    exactly as they were for the twin's merge. An additive change of the layout: a twin processed earlier
+    simply has no `/sides`, and everything then falls back to the raw capture.
+  - **2D viewer**: `load_sensors()` takes the side sensors from the three-sensor cache when it holds them. The
+    viewer then shows the twin's own alignment and frames — before, it fitted them again on the profiles
+    inside the PLC log, which on a smooth bead could give another frame than the twin used (Exp4's right
+    sensor).
+  - **3D**: the preprocessing cell has a button "load sensor views" at the top of its layer column. Pressed,
+    it loads everything each sensor sees for the run shown — per run, nothing is read before — and the ticks
+    "centre sensor" (red) / "left sensor" (blue) / "right sensor" (green) take its place, all ticked; they
+    toggle like every layer. For a twin the centre sensor's view comes from the run's one-laser cache — it
+    brings back the centre points the merge replaced on the flanks; for a one-laser run the cloud already is
+    the centre sensor's view, so "centre sensor" only recolours it. A run in full gets every 3rd profile of
+    the sensor clouds (memory); a run without side sensors gets a note instead. While a sensor's layer is
+    shown, the run's own points of that sensor take the sensor's colour (the same points in two colours would
+    flicker). The separate cell with the three clouds and `plottingClass.plot_sensor_clouds` are removed; "by
+    sensor" stays as it is.
+  - **"raw" of a twin** (a fix): the "raw" layer of a three-sensor twin showed the MERGED cloud moved back to
+    before the levelling — points no sensor recorded as such. It now shows what the centre sensor recorded,
+    as for a one-laser run (`dataAnalysisSetup._raw_profiles`: taken from the run's one-laser cache; without
+    one, the old behaviour with a line saying so). Exp1Good twin in full: 7 828 288 points before, 6 425 683
+    now — the same as its one-laser run's "raw".
+  - **Sensor views on real data** (off-screen, through the reprocessed caches): the button loads a run in
+    2.3 s (one-laser run in full), 5.3 s (twin in full; the centre view reads the one-laser cache) and 4–6 s
+    per twin with six twins together (11 s for Exp2Good1); a run's sensor views add about 0.4–0.9 GB. Six
+    twins together: built in 49 s (35 s before the "raw" fix, which reads each one-laser cache), 1.8 GB, and
+    4.0 GB with the sensor views of all six loaded. Simulated mouse clicks on the button, the three ticks,
+    "by sensor" and the run buttons all act as they should, also across run switches.
+  - **Checked on real data without writing in the data folder**: Exp6_2_3L processed into a temporary file
+    (124 s) is identical to its existing cache in every dataset and attribute, plus the new `/sides` tables;
+    77 → 94 MB. `load_sides`: 0.2 s. Every merged point a twin profile took from a side sensor is found again
+    in that sensor's cached frame of the paired trigger (291 profiles checked, distance 0), and a merge of the
+    one-laser profiles with the sensors from the cache gives all 14 727 outlines of the twin again, point for
+    point. With that file standing in for the twin's cache: `load_sensors` 1.5 s (45 s from the raw capture);
+    the button loads a run's side views in 1.2–1.4 s (one run in full, a one-laser run, three runs together
+    incl. May Exp1, which gets the note), the camera stays. With an existing twin cache (no `/sides`):
+    45 s per run from the raw capture, with a line in the cell's output saying how to make it fast.
+    `regressionCheck.py reprocess Exp1Good` and `compare`: IDENTICAL.
+  - **The ten twins processed again** (2026-12-14, on the user's word), each into a temporary file first and
+    put in place only after it compared identical to the previous cache in every dataset and attribute (the
+    new `/sides` tables aside): all ten identical. Cache sizes: Exp6_2 77 → 94 MB, Exp4 98 → 121, Exp5 109 →
+    136, Exp1Ok 128 → 153, Exp1Good 145 → 175, Exp2Good2 137 → 164, Exp3Good1 150 → 180, Exp3Good2 193 → 230,
+    Exp3Good3Inverse 215 → 256, Exp2Good1 198 → 248 MB (+17 … +50 MB); the side sensors load back in
+    0.2–0.6 s. Through the new caches: `load_sensors()` for Exp1Good 2.4 s.
+  - Tests: the cache round trip of the side sensors (incl. a sub-range of rows, a dropped frame, the neighbour
+    frames, and the merge from the cache), the load button and its three ticks (a twin, a one-laser run, per
+    run, a run without side sensors, a failed load), several layers recolouring the same points, when the
+    button is offered, "raw" of a twin. 141 pass.
 - **Three sensors: the run's numbers moved into the 2D viewer; the cell "the merged outline in numbers" is
   gone** (2026-12-14; `sensorOverlay`: button "run numbers", key `i`). The first press merges the whole run in
   memory (`merge_profiles`, about 10 s: Exp1Good 10.6 s, Exp4 12.1 s) and lays the numbers over the strip, so
