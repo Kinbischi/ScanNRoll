@@ -293,6 +293,26 @@ def test_the_cross_section_viewer_steps_through_the_run(rig) -> None:
     plt.close(fig)
 
 
+def test_the_viewer_shows_the_numbers_of_the_whole_run_on_request(rig) -> None:
+    centre, centre_id, centre_arrival, frames = rig
+    sensors = align_side_sensors(centre, centre_id, centre_arrival, frames, (LEFT_SENSOR_IP, RIGHT_SENSOR_IP))
+    fig = plot_sensor_overlay(centre, sensors, title="synthetic", show=False)
+    view = fig._sensor_overlay
+    assert not view._info_box.get_visible() and view._info_lines is None    # nothing is merged until asked for
+    before = [(p.x.shape[0], p.areaShoelace) for p in centre]
+    view._toggle_info()                                                     # the button
+    text = view._info_box.get_text()
+    assert view._info_box.get_visible()
+    assert text.startswith("synthetic — the whole run") and "left sensor: a frame for" in text
+    assert "profiles with a bead" in text and "merged area" in text
+    assert [(p.x.shape[0], p.areaShoelace) for p in centre] == before       # the profiles shown are not changed
+    view._on_key(type("Key", (), {"key": "i"})())                           # the key hides it again ...
+    assert not view._info_box.get_visible()
+    view._toggle_info()                                                     # ... and it comes back without merging
+    assert view._info_box.get_visible() and view._info_box.get_text() == text
+    plt.close(fig)
+
+
 def test_the_viewer_offers_the_frame_the_merge_pairs_on_a_slow_belt(rig) -> None:
     # the usual three frames, moved just far enough to hold the merge's frame
     assert _frame_choices(-1) == _frame_choices(0) == _frame_choices(1) == (-1, 0, 1)

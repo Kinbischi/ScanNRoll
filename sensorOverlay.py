@@ -5,19 +5,22 @@ centre profile in red, the left sensor in blue, the right sensor in green — al
 frame, so matching surfaces lie on top of each other and the side sensors add the flanks down to the floor.
 Step through the run with the slider or the arrow keys; the strip below shows the bead height over the run and
 where a side sensor has no frame, and a click on it jumps there. Over the points lies the **merged outline**
-(`sensorMerge.merge_profile`) in black, with the top-down and the merged area in the title.
+(`sensorMerge.merge_profile`) in black, with the top-down and the merged area in the title. The button
+"run numbers" (key `i`) merges the whole run once and shows what the merge does over it: how many profiles use
+the side views, how many beads are lifted, the merged area and width against the top-down ones.
 
 A plot module, off the pipeline: it reads the one-laser profiles and the aligned side sensors, changes nothing.
 """
 import logging
+import textwrap
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.widgets import RadioButtons, Slider
+from matplotlib.widgets import Button, RadioButtons, Slider
 
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import PROFILE_UNITS_TO_MM, _filament_area_shoelace
-from sensorMerge import SideSensor, merge_profile
+from sensorMerge import SideSensor, merge_profile, merge_profiles, merge_summary_lines
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +35,8 @@ HEIGHT_MARGIN_MM = 3.0                     # ... and this much room above the hi
 FLOOR_MARGIN_MM = 2.0                      # room shown below z = 0
 KEY_STEPS = {"left": -1, "right": 1, "down": -10, "up": 10, "pagedown": -100, "pageup": 100}  # profiles per key
 OUTLINE_KEY = "o"                          # shows / hides the merged outline
+INFO_KEY = "i"                             # shows / hides the run's numbers (as the "run numbers" button does)
+INFO_WRAP = 118                            # the run's numbers are wrapped to this many characters per line
 POINT_SIZE = 3
 
 
@@ -80,7 +85,9 @@ class SensorOverlayPlot:
     "frame" radios show a side sensor's frame of the trigger before or after instead of the same trigger — the
     laser lines do not meet the belt at exactly the same place, which shows at ruptures. They start at the frame
     the merge pairs (`SideSensor.merge_lag`) and offer its neighbours (`_frame_choices`), and the merged outline
-    follows the choice, so its effect on the outline and the area can be seen.
+    follows the choice, so its effect on the outline and the area can be seen. "run numbers" (key `i`) lays the
+    numbers of the whole run over the strip (`_run_info_lines`); the first press merges the run, which takes
+    about 10 s.
     """
 
     def __init__(self, profiles: list[profileData], sensors: dict[str, SideSensor],
@@ -98,6 +105,7 @@ class SensorOverlayPlot:
         self._lag_choices = {name: _frame_choices(lag) for name, lag in self._lag.items()}
         self._partners = {(name, lag): sensors[name].pairing.lagged(lag) for name, lag in self._lag.items()}
         self._outline_on = True
+        self._info_lines: "list[str] | None" = None   # the run's numbers, once asked for (`_toggle_info`)
         self._view, self._zoom = VIEWS[0], ZOOMS[0]
 
         arrival = np.array([np.nan if p.arrivalTime is None else float(p.arrivalTime) for p in profiles])
@@ -126,6 +134,11 @@ class SensorOverlayPlot:
             axes.set_xlabel("x raw [mm]", fontsize=9)
             axes.grid(True, alpha=0.3)
         self._raw_axes[0].set_ylabel("z raw [mm]", fontsize=9)
+        # the run's numbers: a text box over the strip (so the cross-section stays free), hidden until asked for
+        self._info_box = self.fig.text(0.195, 0.272, "", va="top", ha="left", family="monospace", fontsize=8,
+                                       zorder=20, visible=False,
+                                       bbox={"boxstyle": "round", "facecolor": "white", "edgecolor": "0.5",
+                                             "alpha": 0.95})
         self._draw_strip()
         self._add_controls()
         self._apply_view()
@@ -212,6 +225,9 @@ class SensorOverlayPlot:
             radio.on_clicked(handler)
             self._radios.append(radio)  # keep the widget alive
             y -= height + 0.05
+        self._info_button = Button(self.fig.add_axes((0.01, 0.125, 0.115, 0.04)), f"run numbers ({INFO_KEY})")
+        self._info_button.label.set_fontsize(9)
+        self._info_button.on_clicked(self._toggle_info)
         self.fig.text(0.01, 0.03, "keys (click the plot first):\nleft / right = 1 profile\nup / down = 10\n"
                       f"page up / down = 100\n{OUTLINE_KEY} = merged outline on / off", fontsize=8, color="0.3")
 
@@ -242,6 +258,42 @@ class SensorOverlayPlot:
         elif event.key == OUTLINE_KEY:
             self._outline_on = not self._outline_on
             self._show(self._index)
+        elif event.key == INFO_KEY:
+            self._toggle_info()
+
+    def _toggle_info(self, event: object = None) -> None:
+        """Button / key handler: show or hide the run's numbers. The first call works them out, which merges
+        the whole run (about 10 s; a note stands in the box meanwhile)."""
+        if self._info_lines is None:
+            self._info_box.set_text("merging the whole run (about 10 s) …")
+            self._info_box.set_visible(True)
+            self.fig.canvas.draw()
+            self.fig.canvas.flush_events()
+            self._info_lines = self._run_info_lines()
+            self._info_box.set_text("\n".join(self._info_lines))
+        else:
+            self._info_box.set_visible(not self._info_box.get_visible())
+        self.fig.canvas.draw_idle()
+
+    def _run_info_lines(self) -> list[str]:
+        """The numbers of the whole run as text lines: per side sensor how it pairs and fits, then what the
+        merge does over the run (`sensorMerge.merge_summary_lines`). Every profile is merged with the frames
+        the merge pairs — as the run's three-sensor twin holds it — not with the frames chosen at the left."""
+        lines = [f"{self._title or 'this run'} — the whole run, merged as its three-sensor twin holds it "
+                 f"(button or key {INFO_KEY}: hide)"]
+        for name, sensor in self._sensors.items():
+            t, lag = sensor.transform, sensor.merge_lag
+            where = "before" if lag < 0 else "after"
+            paired = ("the same trigger's frame" if lag == 0 else f"the frame of the trigger {where}" if abs(lag) == 1
+                      else f"the frame {abs(lag)} triggers {where}")
+            measured = f"{sensor.frame_lag:+.2f} frames" if np.isfinite(sensor.frame_lag) else "not measured"
+            lines.append(f"{name} sensor: a frame for {100.0 * sensor.pairing.paired_share:.2f} % of the triggers; "
+                         f"merged with {paired} (measured lag {measured}); off the centre sensor by "
+                         f"{t.top_residual * PROFILE_UNITS_TO_MM:.3f} mm on bead tops, "
+                         f"{t.floor_residual * PROFILE_UNITS_TO_MM:.3f} mm on the floor")
+        merged = merge_profiles(self._profiles, self._sensors)   # new profiles; freed again after the summary
+        lines += merge_summary_lines(merged)
+        return [part for line in lines for part in textwrap.wrap(line, INFO_WRAP, subsequent_indent="      ")]
 
     def _on_click(self, event) -> None:
         if event.inaxes is self.strip_ax and event.xdata is not None:

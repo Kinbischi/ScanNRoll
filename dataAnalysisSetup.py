@@ -24,7 +24,7 @@ from featureProportion import PROPORTION_SUBJECTS, plot_feature_proportion
 from plcData import ALL_PLC_COLUMNS
 from profileLoading import load_profiles, read_file_attrs
 from profileProcessingAlgorithms import mass_balance_lines, unlevel_profiles
-from sensorMerge import load_aligned_sides, merge_profiles, merge_summary_lines, sensor_check_lines, side_profiles
+from sensorMerge import load_aligned_sides, sensor_check_lines, side_profiles
 from sensorOverlay import plot_sensor_overlay
 
 logger = logging.getLogger(__name__)
@@ -294,7 +294,6 @@ def load_runs(keys: "tuple[str, ...] | list[str] | None" = None, points: bool = 
 __all__ = ["load", "load_runs", "iter_runs", "iter_runs_with_raw", "profile3Dplotting", "compare_features",
            "plot_feature_plc_trends", "PREPROCESSING_RUNS_STEP",
            "load_sensors", "plot_sensor_overlay", "side_profiles", "SENSOR_VIEW_STEP", "sensor_features",
-           "merge_profiles", "merge_summary_lines",
            "plot_mass_balance", "mass_balance_lines",
            "plot_feature_proportion", "ALL_PLC_COLUMNS", "DEFAULT_FEATURES", "PROPORTION_SUBJECTS",
            "PROFILE_STEP", "POINT_STEP", "VOXEL_SIZE",

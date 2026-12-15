@@ -404,6 +404,14 @@ This project does not yet use formal version numbers; changes accumulate under
   for the other features or modes (screenshots of eight such views pixel-identical to before).
 
 ### Changed
+- **Three sensors: the run's numbers moved into the 2D viewer; the cell "the merged outline in numbers" is
+  gone** (2026-12-14; `sensorOverlay`: button "run numbers", key `i`). The first press merges the whole run in
+  memory (`merge_profiles`, about 10 s: Exp1Good 10.6 s, Exp4 12.1 s) and lays the numbers over the strip, so
+  the cross-section stays free: per side sensor the share of triggers with a frame, the frame the merge pairs,
+  and how far it sits off the centre sensor; then the lines of `merge_summary_lines` — side views used, lifted
+  beads, merged area and width against top-down, floor contact, mismatch. A second press hides them. Removed
+  with the cell: the re-exports `merge_profiles` / `merge_summary_lines` from `dataAnalysisSetup`. Not taken
+  over: the mass-balance table with both areas — the mass-balance cell prints it for a twin. +1 test (133).
 - **`profileRegistration.py` moved to `old/`** (2026-12-12, on the user's word; `git mv`, so its history
   stays). The legacy per-profile alignment / joining code is superseded by `sensorMerge.py`; nothing imports
   it. It is not fixed (it still reads the `.y` field `profileData` no longer has) — the TODO item about that

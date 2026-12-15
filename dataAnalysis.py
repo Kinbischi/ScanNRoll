@@ -73,6 +73,8 @@ plot_mass_balance(processed, time_unit="min")
 # each sensor's own raw frame; a "frame" radio shows a side sensor's frame of the trigger before / after.
 # The black line is the MERGED OUTLINE (right sensor up from its floor contact, centre sensor over the middle, left
 # sensor down to its floor contact; key "o" hides it); the title gives its area next to the top-down area.
+# Button "run numbers" (key "i"): the numbers of the WHOLE run, laid over the strip — how the side sensors pair and fit,
+# how many profiles use the side views, lifted beads, merged area / width against top-down (first press: about 10 s).
 # The ACTIVE run (it must be a three-sensor capture); the first call reads its raw file (about 40 s), then it is cached.
 from dataAnalysisSetup import load_sensors, plot_sensor_overlay
 raw, processed, sensors = load_sensors()  # prints how the side sensors pair and align
@@ -89,16 +91,6 @@ pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE, path="snake")
 pl.plot_sensor_clouds(processed, {name: side_profiles(sensor, step=SENSOR_VIEW_STEP) for name, sensor in sensors.items()},
                       profile_step=SENSOR_VIEW_STEP, point_step=POINT_STEP)
 pl.show()
-
-
-# %% Three sensors — the merged outline in numbers: how many profiles use the side views, the area against top-down, the mass balance with both
-# Computed in memory for the ACTIVE run (about 10 s after the side sensors are loaded); nothing is written.
-# In the table, `areaShoelace` is the MERGED area and `areaTopDown` the one-laser area of the same profiles.
-from dataAnalysisSetup import load_sensors, mass_balance_lines, merge_profiles, merge_summary_lines
-raw, processed, sensors = load_sensors()
-merged = merge_profiles(processed, sensors)   # new profiles; `processed` stays the one-laser result
-print("\n".join(merge_summary_lines(merged)))
-print("\n".join(mass_balance_lines(merged, area_fields=("areaShoelace", "areaTopDown"))))
 
 
 # %% [TUNING — safe to delete] dial the floor/filament split live (shallow copies; pipeline untouched)
