@@ -56,8 +56,10 @@ OX200 LIDAR sensor for additive-manufacturing ("Rollerband") research.
 - **Mass balance** = the filament volume the sensor finds on the belt / the volume the pumps delivered while
   the nozzle laid it, in % (100 = it closes; a volume balance): `massBalance` per belt piece and
   `massBalanceTotal` per run and speed level (all its belt added up) in the stepwise plot, a table per run and
-  speed level, and a cumulative plot over time (`mass_balance`, `mass_balance_lines`,
-  `plot_mass_balance`). The area measure is a parameter. The top-down sensor over-counts (the undercut hidden
+  speed level, and a plot over time (`mass_balance`, `mass_balance_lines`, `plot_mass_balance`): for one run the
+  cumulative volumes and the running balance in %, for several runs all of them compared (running balance over
+  time, balance per speed level); a three-sensor twin is drawn there with both setups (three sensors solid, one
+  laser dashed). The area measure is a parameter. The top-down sensor over-counts (the undercut hidden
   below the bead's widest point counts as material); the pump flow is only roughly known.
 - **Rupturing start speed** = the belt speed (or draw ratio) from which on the filament ruptures regularly;
   occasional ruptures happen below it too. Where the share of a speed level's belt in a breaking zone reaches
@@ -277,6 +279,10 @@ Units are roughly hundredths of a millimetre (the comments note "20 = 0.20 mm").
 - Smoothing goes through `moving_average` (`profileProcessingAlgorithms.py`). Print-path/
   tilt geometry goes through `compute_print_path_and_angle` (`profile3Dplotting.py`).
   Don't fork these.
+- What a feature **is**, in one short line, lives only in `FEATURE_EXPLANATION` (`profile3Dplotting.py`, next
+  to `FEATURE_DISPLAY`): every plot shows it for the feature selected last (2D: the box above the title,
+  `featureComparison.ExplanationLine`; heat map: under the title). A new feature gets its entry there — a test
+  compares the two dictionaries.
 
 ---
 

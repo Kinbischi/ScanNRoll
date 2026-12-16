@@ -11,8 +11,9 @@ channel family at a time via the `kind` argument, so `dataAnalysis.py` opens it 
 
 Live controls: toggle the y feature(s) (`show`), pick the x subject, a median/mean statistic toggle,
 and — in the stepwise view — a box/violin shape toggle. In the continuous view both selectors are
-category-grouped (Geometry / Segment / PLC). Complements `featureComparison` (feature-vs-time) and the
-3D heat-map (`profile3Dplotting.plot_feature_heatmap`).
+category-grouped (Geometry / Segment / PLC). A line above the plot says what the subject selected last is — the
+feature ticked last, or the x channel if that was picked last (`featureComparison.ExplanationLine`). Complements
+`featureComparison` (feature-vs-time) and the 3D heat-map (`profile3Dplotting.plot_feature_heatmap`).
 
 Stepwise also draws a **count strip** under the plot, on the same speed axis: per level, how many segments (or
 gaps) the drawn numbers rest on — the per-run datapoints of a segment/defect feature, or the segments the
@@ -83,7 +84,9 @@ from matplotlib.widgets import CheckButtons, RadioButtons
 from scipy.stats import spearmanr
 
 from compareGroups import COMPARE_BY, Group, compare_groups, group_index, run_count
-from featureComparison import _feature_values, _normalise, _scale_range, shared_unit  # shared per-profile helpers
+from featureComparison import (  # shared per-profile helpers + the line that explains the selected feature
+    ExplanationLine, _feature_values, _normalise, _scale_range, shared_unit,
+)
 from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
 from profileProcessingAlgorithms import (  # printing profiles, runs + cleaned segment membership, speed levels
     BALANCE_MIN_LEVEL_BELT_M, BELT_SPEED, DRAW_RATIO, IDLE_SPEED, PERCENT, PROFILE_UNITS_TO_MM, ZONE_CHOICES,
@@ -252,6 +255,10 @@ class FeaturePlcPlot:
         self._zone_kept = continuous_zone_flags(profs)
         self._ymode = "keep"    # multi-feature overlay y-axis: "keep" real unit when shared, else "scale" (0-1)
         self._suppress = False  # re-entrancy guard for the continuous x-panel's single-select behaviour
+        # what the line above the plot explains (`_explain_selection`): the shown features in the order they were
+        # ticked, and whether the x subject was picked after the last of them
+        self._clicked: list[str] = [initial_feature]
+        self._x_clicked = False
         self._rupturing_starts: dict = {}         # (channel, compare mode, group) -> rupturing start speed (stepwise)
         self._rupturing_logged: set = set()       # (channel, compare mode) whose rupturing start speeds were logged
 
@@ -636,6 +643,7 @@ class FeaturePlcPlot:
         enforced in `_on_xpick`) right."""
         self.fig = plt.figure(figsize=(16, 8.5))
         self.ax = self.fig.add_axes(_MAIN_RECT)
+        self._explain = ExplanationLine(self.fig, self.ax)  # what the subject selected last is, above the title
         # stepwise: the count strip under the plot, on the same speed axis (zooming one moves the other)
         self._count_ax = (self.fig.add_axes(_STRIP_RECT, sharex=self.ax) if self._kind == "stepwise" else None)
         self.cax = self.fig.add_axes((0.795, 0.12, 0.015, 0.80))  # hexbin colour bar (continuous only)
@@ -760,7 +768,16 @@ class FeaturePlcPlot:
                 self._visible[k] = bool(status)
         if len(self._groups[self._compare]) > 1:
             self._keep_one_feature(label)
+        self._clicked = [f for f in self._clicked if f != label] + ([label] if self._visible.get(label) else [])
+        self._x_clicked = False  # a feature was clicked last: the line above the plot explains a feature
         self._render()
+
+    def _explain_selection(self) -> None:
+        """Say above the plot what the subject selected last is: the x subject if it was picked last (or no
+        feature is shown), else the shown feature ticked last."""
+        shown = [f for f in self._clicked if self._visible.get(f)] or [f for f in self._features if self._visible[f]]
+        self._clicked = shown
+        self._explain.show(self._channel if self._x_clicked or not shown else shown[-1])
 
     def _keep_one_feature(self, prefer: "str | None") -> None:
         """Compare view: colour means the group, so only one feature can be shown. Untick every ticked
@@ -796,6 +813,7 @@ class FeaturePlcPlot:
         if self._suppress:
             return
         self._channel = label
+        self._x_clicked = True  # the line above the plot explains the x subject
         self._suppress = True
         for cb, keys in self._x_groups:  # force exactly the clicked key checked, everything else off
             for i, (cur, want) in enumerate(zip(cb.get_status(), [k == label for k in keys])):
@@ -806,6 +824,7 @@ class FeaturePlcPlot:
 
     def _on_channel(self, label: str) -> None:
         self._channel = label
+        self._x_clicked = True  # the line above the plot explains the x channel
         self._render()
 
     def _on_stat(self, label: str) -> None:
@@ -885,6 +904,7 @@ class FeaturePlcPlot:
         self.ax.set_title(f"{('  '.join(visible)) or '—'}  vs  {channel}   ({what})", fontsize=12)
         if not in_panels:  # (in the panels layout the main axes is only the frame around the panels)
             self.ax.grid(True, alpha=0.3)
+        self._explain_selection()
         self.fig.canvas.draw_idle()
 
     # --- compare view: several groups (materials / runs), one feature ---------------------------------

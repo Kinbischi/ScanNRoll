@@ -105,7 +105,7 @@ def test_the_stepwise_panel_is_drawn_dense_only_with_the_longer_list() -> None:
     dense_gaps, usual_gaps = _label_gaps(longer._show_groups), _label_gaps(usual._show_groups)
     assert [keys for _, keys in longer._show_groups][2] == list(SENSOR_FEATURES)
     assert np.allclose(dense_gaps, dense_gaps[0])
-    assert usual_gaps[-1] < 0.8 * usual_gaps[1]    # PLC (2 rows) against Segment (14 rows)
+    assert usual_gaps[-1] < 0.85 * usual_gaps[1]   # PLC (3 rows) against Segment (14 rows): 3/4 against 14/15
     # nothing leaves the panel's region: the lowest group ends where it did
     assert np.isclose(min(b.ax.get_position().y0 for b, _ in longer._show_groups),
                       min(b.ax.get_position().y0 for b, _ in usual._show_groups))

@@ -1,4 +1,5 @@
 import logging
+import textwrap
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import cast
@@ -121,6 +122,76 @@ FEATURE_DISPLAY = {
     "viscoPump1_VMAflow": ("viscoPump1_VMAflow", 1.0, "mL/min"),
     "viscoPump2_AcceleratorFlow": ("viscoPump2_AcceleratorFlow", 1.0, "mL/min"),
 }
+
+# What each feature IS, in one short line — shown by every plot for the feature selected last (the line above the
+# 2D plots, `feature_explanation`; the line under the heat map's title). One entry per FEATURE_DISPLAY key, at most
+# EXPLANATION_MAX_CHARS long so it stays one line above a 2D plot; no unit (the axis / colour bar carries it).
+EXPLANATION_MAX_CHARS = 110
+_AT_DEPOSITION = "when this cross-section left the nozzle"   # every PLC channel is the machine state at deposition
+FEATURE_EXPLANATION: dict[str, str] = {
+    "widthFlank": "filament width between the feet of its two outermost flanks (steepest slopes of the smoothed profile)",
+    "widthOuter": "filament width between its two outermost points (three-sensor twin: of the merged outline)",
+    "heightP95": "filament height above the floor: 95th percentile of its points, so a single spike does not count",
+    "heightSmooth": "filament height above the floor: highest point of the median-smoothed profile",
+    "areaSimpson": "filament cross-section above the floor, by Simpson integration of its height (one-laser runs only)",
+    "areaShoelace": "filament cross-section above the floor, as the area of its outline (three-sensor twin: merged outline)",
+    "areaTopDown": "cross-section as one laser sees it from above: the undercut below the widest point counts as material",
+    "widthTopDown": "width as one laser sees it from above (the one-laser widthOuter of the same profile)",
+    "contactWidth": "width on which the bead touches the floor, between the floor contacts the two side sensors see",
+    "sideViews": "side sensors the merged outline uses here: 2 = both flanks measured, 0 = the top-down outline alone",
+    "isLifted": "1 = the bead does not touch the floor here (a lifted end: the side sensors see under it)",
+    "mergeMismatch": "largest height difference between a side sensor and the centre sensor where the outline changes sensor",
+    "segmentVolume": "volume of the whole segment: its cross-sections added up along the belt",
+    "segmentLength": "length of the segment along the belt (a segment = filament between two gaps)",
+    "defectLength": "length of the gap along the belt: bare floor between two pieces of filament",
+    "breakDensity": "breaks per metre of belt, one value per belt piece of about 1 m",
+    "breakFrequency": "breaks per second of printing, one value per belt piece of about 1 m",
+    "filamentShare": "share of the belt covered by filament (the rest is gaps), one value per belt piece of about 1 m",
+    "massBalance": "filament volume found on a belt piece of about 1 m / volume pumped for it (100 % = all of it is found)",
+    "massBalanceTotal": "filament volume / pumped volume over all the belt of one run on one speed level (the table's number)",
+    "segmentBodyAreaThinning": "how the body's cross-section changes along the segment, per mm (negative = it gets thinner)",
+    "segmentBodyWidthThinning": "how the body's width changes along the segment, per mm (negative = it gets narrower)",
+    "segmentBodyHeightThinning": "how the body's height changes along the segment, per mm (negative = it gets flatter)",
+    "segmentBodyAreaSteadiness": "how steadily the body's cross-section changes along the segment (-1 = thinner all the way)",
+    "segmentBodyWidthSteadiness": "how steadily the body's width changes along the segment (-1 = narrower all the way)",
+    "segmentBodyHeightSteadiness": "how steadily the body's height changes along the segment (-1 = flatter all the way)",
+    "segmentCriticalArea": "cross-section where the segment's end rupture begins",
+    "segmentCriticalWidth": "outer width where the segment's end rupture begins",
+    "segmentRuptureLength": "length of the end rupture, from where it begins to the segment's end (short = abrupt)",
+    "segmentSection": "phase of a profile within a kept segment: body or rupture (start ramp and shoulder: none)",
+    "segmentShapeStatus": "whether the shape analysis kept the segment, or why not (too short, continuous filament, ...)",
+    "isNotFlat": "1 = the profile has filament points (raw: before short gaps are bridged and specks dropped)",
+    "isSegment": "1 = the profile belongs to a filament segment (short gaps bridged, specks dropped)",
+    "isContinuousZone": "1 = printed as continuous filament here, judged over 1 m of belt (0 = breaking zone)",
+    "rollerbandSpeed": f"belt speed {_AT_DEPOSITION}",
+    "drawRatio": "belt speed / speed of the material leaving the nozzle: above 1 the belt stretches the filament",
+    "extrusionSpeed": "speed of the material leaving the nozzle: total pump flow / nozzle cross-section",
+    "mortarPumpFlow": f"flow of the mortar pump {_AT_DEPOSITION} (0 = pump off)",
+    "viscoPump1_VMAflow": f"flow of dosing pump 1 (VMA) {_AT_DEPOSITION}",
+    "viscoPump2_AcceleratorFlow": f"flow of dosing pump 2 (accelerator) {_AT_DEPOSITION}",
+    "pressurePipeStart": f"pressure at the start of the delivery pipe {_AT_DEPOSITION}",
+    "pressurePipeEnd": f"pressure at the end of the delivery pipe {_AT_DEPOSITION}",
+    "pipePressureDifference": f"pressure drop along the delivery pipe (start - end) {_AT_DEPOSITION}",
+    "pressurePrintHead": f"pressure in the print head {_AT_DEPOSITION}",
+    "printHeadMixxingSpeed": f"speed of the mixer in the print head {_AT_DEPOSITION}",
+    "printHeadTorque": f"torque of the mixer in the print head {_AT_DEPOSITION}",
+    "rollerbandHeight": f"height of the belt {_AT_DEPOSITION}",
+}
+
+
+# Heat map: the explanation of the active feature, centred under the title (under the run line when several runs
+# are held). Wrapped so it stays clear of the selector column on a narrow window.
+_EXPLANATION_WRAP_3D = 72                 # characters per line
+_EXPLANATION_FONT_3D = 10                 # font size (as PyVista counts it)
+_EXPLANATION_TOP_3D = (0.945, 0.905)      # top of the text (viewport fraction of the height): one run / several runs
+
+
+def feature_explanation(feature: "str | None") -> str:
+    """The one-line explanation of a feature as the 2D plots show it: `<feature> — <what it is>`. Empty for None
+    or a feature without an entry in `FEATURE_EXPLANATION`."""
+    text = FEATURE_EXPLANATION.get(feature) if feature else None
+    return f"{feature} — {text}" if text else ""
+
 
 # Discrete/categorical features: their values are CODES for distinct categories, not a continuous scale, so
 # they are drawn with a distinct-colour (categorical) colormap + a checkbox panel instead of the gradient
@@ -812,6 +883,7 @@ class plottingClass:
         point set only repoints the mapper (instant); switching across point sets swaps which cloud is
         drawn, so the displayed points change (filament-only ↔ all) while the camera is kept. NaN feature
         values render in the NaN colour. Interactive-window only (buttons need a live VTK interactor).
+        Under the title a line or two say what the active feature is (`FEATURE_EXPLANATION`).
 
         Some features are grouped behind an EXPANDER_GROUPS parent button (bodyThinning / segFlags, and
         mergeValues for the fields of a three-sensor twin): the
@@ -857,6 +929,8 @@ class plottingClass:
         self._shared_luts: dict = {}     # per point set: ONE gradient LUT for every run's cloud (so the bar stays valid)
         self._title_text = None          # the texts currently shown, so an unchanged one is not re-created
         self._unit_text = None           # (re-creating a text or the colour bar costs a redraw each, ~40-110 ms)
+        self._explanation_text = None    # the explanation of the active feature shown under the title ...
+        self._explanation_actor = None   # ... and its text actor (made once, then only its text changes)
         self._visible_ps = "<none>"      # which point set's actor is currently visible
         self._run_buttons: list = []     # run radio buttons (built by _add_run_selector when several runs)
         self._run_label_actors: list = []
@@ -1024,12 +1098,32 @@ class plottingClass:
         if feature != self._title_text:
             self.plotter.add_text(feature, name="feature_title", position="upper_edge", font_size=16)
             self._title_text = feature
+        self._set_explanation(feature)
         if feature in CATEGORICAL_FEATURES:
             self._apply_categorical(feature, mapper)
         else:
             self._apply_gradient(feature, mode, cloud, mapper)
         self._sync_left_radio(feature)  # keep the left panel's parent/feature buttons in sync with the active feature
         self.plotter.render()
+
+    def _set_explanation(self, feature: str) -> None:
+        """Under the title: what the active feature is, in a line or two (`FEATURE_EXPLANATION`; the title
+        above already names the feature). The text actor is made once and only its text changed afterwards —
+        re-creating a text costs a redraw."""
+        text = textwrap.fill(FEATURE_EXPLANATION.get(feature, ""), _EXPLANATION_WRAP_3D)
+        if text == self._explanation_text:
+            return
+        if self._explanation_actor is None:
+            top = _EXPLANATION_TOP_3D[1 if len(self._runs) > 1 else 0]
+            self._explanation_actor = self.plotter.add_text(text, name="feature_explanation", position=(0.50, top),
+                                                            viewport=True, font_size=_EXPLANATION_FONT_3D,
+                                                            render=False)
+            prop = self._explanation_actor.GetTextProperty()
+            prop.SetJustificationToCentered()
+            prop.SetVerticalJustificationToTop()
+        else:
+            self._explanation_actor.SetInput(text)
+        self._explanation_text = text
 
     def _set_run_label(self) -> None:
         """Second title line, under the feature name: the run shown and its material. Only when several runs

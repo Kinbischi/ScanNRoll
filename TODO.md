@@ -102,7 +102,8 @@ three-sensor twin; Exp5_2 and Exp6 have no cache yet) and Exp1Weird. Open items 
 - [ ] **Three-sensor area: what the mass balance should show** (2026-12-10; test arguments for the
       computation with the two side sensors). **Results from the seven twin caches (2026-12-12)** — a twin's
       mass-balance table shows the merged area (`areaShoelace`) and the one-laser area (`areaTopDown`) side by
-      side. Expectation (1), the balance becomes the same at every belt speed: **partly**. One laser → twin,
+      side (since 2026-12-16 the mass-balance plot draws the same comparison: all runs, a twin with both
+      setups). Expectation (1), the balance becomes the same at every belt speed: **partly**. One laser → twin,
       over the speed levels with at least 0.5 m of belt: Exp1Ok 104.1–110.4 → 95.4–101.9 %, Exp1Good
       100.1–105.4 → 94.6–97.1 %, Exp2Good1 100.2–113.5 → 94.4–105.6 %, Exp2Good2 104.3–126.1 → 94.9–114.5 %,
       Exp3Good1 101.4–111.5 → 94.5–100.5 %, Exp3Good2 100.1–109.6 → 93.2–99.2 %, Exp3Good3Inverse 81.5–113.7 →

@@ -63,8 +63,9 @@ SENSOR_VIEW_STEP = 3
 SEGMENT_SHAPE_FEATURES = ("segmentBodyAreaThinning", "segmentBodyWidthThinning", "segmentBodyHeightThinning",
                           "segmentCriticalArea", "segmentCriticalWidth", "segmentRuptureLength")
 
-# y-features for the stepwise feature-vs-PLC cell (+ the derived pipePressureDifference, per level).
-# Both width measures (flank/outer) and both heights (p95/smooth) are included, as in the heat map / other 2D plots.
+# y-features for the stepwise feature-vs-PLC cell (+ the print-head pressure and the derived pipePressureDifference,
+# per level). Both width measures (flank/outer) and both heights (p95/smooth) are included, as in the heat map / other
+# 2D plots.
 # (The fields of a three-sensor twin are not listed here: the cells add `sensor_features()` when a twin is shown.)
 PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSimpson", "areaShoelace",
                 "segmentVolume", "segmentLength", "defectLength",
@@ -72,7 +73,8 @@ PLC_FEATURES = ("widthFlank", "widthOuter", "heightP95", "heightSmooth", "areaSi
                 "filamentShare",                   # % of the belt covered by filament, per ~1 m belt piece
                 "massBalance",                     # filament volume / pumped volume in %, per ~1 m belt piece
                 "massBalanceTotal",                # the same per run and speed level: all its belt added up
-                "pipePressureDifference", "drawRatio",
+                "pipePressureDifference", "pressurePrintHead",   # pressures at deposition, per level
+                "drawRatio",
                 *SEGMENT_SHAPE_FEATURES)
 
 # Heat-map features: geometry + PLC colour the filament points; defectLength, the 0/1 flags, the segmentSection

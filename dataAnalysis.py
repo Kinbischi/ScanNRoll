@@ -19,6 +19,7 @@ pl.show()
 # Several runs (datasetConfig.ACTIVE_RUNS): all prebuilt, ONE shown at a time — switch with the "run" buttons (bottom right).
 # A three-sensor twin among the runs (key `<run>_3L`) adds its own values behind the button "Sensors: merge -> values"
 # (top-down area / width, floor-contact width, side views used, lifted, mismatch between the sensors).
+# Under the title: a line or two that say what the active feature is.
 from dataAnalysisSetup import ALL_PLC_COLUMNS, HEATMAP_FEATURES, PROFILE_STEP, POINT_STEP, VOXEL_SIZE, iter_runs, profile3Dplotting, sensor_features
 pl = profile3Dplotting.plottingClass(voxel_size=VOXEL_SIZE)
 pl.plot_feature_heatmap(runs=iter_runs(),  # one run at a time: ACTIVE_RUNS, else the ACTIVE run
@@ -29,6 +30,8 @@ pl.show()
 
 # %% 2D feature-vs-time — all features + PLC vars, category-grouped; one curve -> its real units   (needs a GUI backend)
 # (A three-sensor twin among the runs adds the group "Sensors": its own values, see `sensor_features`.)
+# Like every 2D plot it has a line above its title that says what the feature clicked last is (here: the curve
+# ticked last; in the other plots also the x channel or a term, whichever was clicked last).
 from dataAnalysisSetup import ALL_PLC_COLUMNS, DEFAULT_FEATURES, compare_features, load_runs, sensor_features
 processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "run" radio
 compare_features(processed, features=DEFAULT_FEATURES + sensor_features() + ALL_PLC_COLUMNS,
@@ -63,11 +66,17 @@ plot_feature_proportion(processed, x_terms=(("segmentCriticalArea", 2.0),),
                         y_terms=(("rollerbandSpeed", 1.0), ("segmentCriticalWidth", 1.0)))
 
 
-# %% Mass balance — pumped vs measured filament volume over time, one run at a time; prints the table per run and speed level   (needs a GUI backend)
+# %% Mass balance — pumped vs measured filament volume over time, in L and in %; all runs compared; prints the table per run and speed level   (needs a GUI backend)
 # 100 % = the sensor finds exactly the volume the pumps delivered. The pump flow is only roughly known, so look
 # first at whether the balance stays the same over the belt speeds (last line of each run's table).
+# One run: the cumulative volumes on top, below them the running balance in % (found so far / pumped so far).
+# Several runs: the "run" radio opens with "all runs" — every run's running balance over time and, below, its
+# balance per belt-speed level against the belt speed (the table's numbers); the radio also shows each run alone.
+# Three sensors against one: load the twins only, e.g. ACTIVE_RUNS = ("Exp1Ok_3L", "Exp1Good_3L", "Exp2Good1_3L").
+# A twin is drawn with both setups: solid = three sensors, dashed = one laser (the one-laser area it keeps of every
+# profile — exactly the balance of its one-laser run, which need not be loaded).
 from dataAnalysisSetup import load_runs, mass_balance_lines, plot_mass_balance
-processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "run" radio
+processed = load_runs()  # the runs in datasetConfig.ACTIVE_RUNS (empty = just the ACTIVE run); several -> a "run" radio (all runs / each run)
 print("\n".join(mass_balance_lines(processed)))
 plot_mass_balance(processed, time_unit="min")
 

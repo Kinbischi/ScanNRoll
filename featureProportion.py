@@ -27,6 +27,8 @@ by **material** (the runs of a mix pooled) or by **run** instead of by speed, an
 own: one line and one readout row (n, k, R², r, exponent m) per group (`compareGroups`). One run, or one
 group, draws exactly the speed-coloured plot.
 
+A line above the plot says what the feature of the term clicked last is (`featureComparison.ExplanationLine`).
+
 Complements `featureComparison` (feature-vs-time) and `featurePlcTrends` (feature-vs-PLC): those are
 per-profile; this one is per-segment and multiplicative.
 """
@@ -37,7 +39,7 @@ import numpy as np
 from matplotlib.widgets import RadioButtons
 
 from compareGroups import COMPARE_BY, compare_groups, group_index, run_count
-from featureComparison import _feature_values  # shared per-profile physical-value helper
+from featureComparison import ExplanationLine, _feature_values  # the explanation line + per-profile values
 from profile3Dplotting import FEATURE_DISPLAY
 from profileProcessingAlgorithms import (  # printing profiles = the ones the per-segment medians are taken over
     BELT_SPEED, IDLE_SPEED, ZONE_CHOICES, analysis_runs, printing_mask, run_in_zone,
@@ -130,6 +132,8 @@ class FeatureProportionPlot:
         # two mutable [feature, power] slots per axis (term 2 defaults to disabled if only one term given)
         self._x_terms = self._init_terms(x_terms)
         self._y_terms = self._init_terms(y_terms)
+        # the feature the line above the plot explains: that of the term clicked last (at first: y, term 1)
+        self._explained: "str | None" = self._y_terms[0][0]
 
         self._build_segment_table(profiles, idle_speed)
         # the groups compared: by material and by run when several runs are loaded, else one group (everything);
@@ -197,6 +201,7 @@ class FeatureProportionPlot:
         self.fig = plt.figure(figsize=(15, 9.5))
         self.ax = self.fig.add_axes((0.07, 0.46, 0.64, 0.48))
         self.cax = self.fig.add_axes((0.735, 0.46, 0.014, 0.48))  # belt-speed colour bar
+        self._explain = ExplanationLine(self.fig, self.ax)  # what the feature of the term clicked last is
 
         # axes-scale (linear / log-log) radio, upper right (clear of the colour-bar label)
         self._scale_ax = self.fig.add_axes((0.85, 0.74, 0.13, 0.12), frame_on=True)
@@ -246,12 +251,14 @@ class FeatureProportionPlot:
     def _make_feature_cb(self, terms: list[list], i: int):
         def cb(label: str) -> None:
             terms[i][0] = None if label == DISABLED else label
+            self._explained = terms[i][0] or terms[0][0]  # a term switched off: the axis' first term
             self._render()
         return cb
 
     def _make_power_cb(self, terms: list[list], i: int):
         def cb(label: str) -> None:
             terms[i][1] = float(label)
+            self._explained = terms[i][0] or terms[0][0]  # the power of a term: that term's feature
             self._render()
         return cb
 
@@ -305,6 +312,7 @@ class FeatureProportionPlot:
         where = "" if self._zone == "all" else f" in {self._zone} zones"
         self.ax.set_title(f"{ylabel}   vs   {xlabel}   ({int(shown.sum())} segments{where})", fontsize=12)
         self.ax.grid(True, alpha=0.3)
+        self._explain.show(self._explained)
         self.fig.canvas.draw_idle()
 
     def _draw_fit_and_readout(self, x: np.ndarray, y: np.ndarray, log_mode: bool) -> None:

@@ -9,15 +9,19 @@ see `shared_unit`), otherwise they are robustly normalised to 0-1 so features on
 Segment / PLC) toggles each curve's visibility ("show", tinted to match its curve) and whether it is
 smoothed ("smooth"); a slider sets the smoothing window. Complements the 3D filament heat-map
 (`profile3Dplotting.plot_feature_heatmap`), which colours one feature at a time in space; here many
-features are compared as time series.
+features are compared as time series. A line above the plot says what the feature ticked last is
+(`ExplanationLine`; the other 2D plots show the same line).
 
 When the list holds several runs (`dataAnalysisSetup.load_runs`), ONE run is shown at a time and a "run"
 radio switches between them: a time series cannot be pooled, because every run has its own speed schedule.
 The time axis restarts at each run's first profile; the 0-1 scale of each feature is fixed over all the
 runs loaded, so the normalised curves of different runs are comparable.
 
-`plot_mass_balance` is a second, fixed time plot: the volume the pumps delivered and the filament volume the
-sensor found, both added up over the deposition time of one run (`MassBalancePlot`), and their difference.
+`plot_mass_balance` is a second, fixed time plot (`MassBalancePlot`): for one run the volume the pumps delivered
+and the filament volume the sensor found, both added up over the deposition time, and below them the running
+balance in % (found so far / pumped so far). With several runs in the list its "all runs" view compares them: the
+running balance of every run over time, and the balance per belt-speed level against the belt speed. A
+three-sensor twin is drawn with both setups — its merged area and the one-laser area it keeps of the same profiles.
 """
 import logging
 
@@ -27,10 +31,13 @@ from matplotlib.lines import Line2D
 from matplotlib.widgets import CheckButtons, RadioButtons, Slider
 
 from compareGroups import compare_groups
-from profile3Dplotting import FEATURE_DISPLAY, group_by_category  # unit factor/label + shared grouping
+from profile3Dplotting import (  # unit factor/label + shared grouping + what a feature is
+    FEATURE_DISPLAY, feature_explanation, group_by_category,
+)
 from profilePointsClass import profileData
 from profileProcessingAlgorithms import (  # the mass balance: volumes per profile, printing profiles, speed levels
-    BALANCE_AREA_FIELD, BELT_SPEED, M3_TO_LITRES, channel_levels, deposited_volumes, printing_mask, pumped_volumes,
+    BALANCE_AREA_FIELD, BALANCE_MIN_LEVEL_BELT_M, BELT_SPEED, M3_TO_LITRES, PERCENT, channel_levels,
+    deposited_volumes, mass_balance_table, printing_mask, pumped_volumes,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,7 +51,21 @@ _PANEL_DENSE_ROW_PT = 13.0                       # row height (points) below whi
 _PANEL_LABEL_PT, _PANEL_LABEL_PT_DENSE = 11, 9   # label font size (points): normal / dense
 _PANEL_BOX_DENSE = 55                            # check-box size of a dense panel (points^2; normal: `box_size`)
 _POINTS_PER_INCH = 72.0
-_LITRES_TO_ML = 1e3                     # L -> mL (the surplus panel of the mass-balance plot)
+# Explanation line (`ExplanationLine`): what the feature selected last is, in the band above the plot title —
+# free in every 2D plot, so the line covers nothing.
+EXPLANATION_Y = 0.995                   # top of the line (figure fraction of the height)
+EXPLANATION_PT = 9                      # its font size (points)
+# Mass-balance plot (`MassBalancePlot`)
+ONE_LASER_AREA_FIELD = "areaTopDown"    # a three-sensor twin's one-laser area of the same profile (its second measure)
+ALL_RUNS = "all runs"                   # the entry of the run radio that compares every run
+BALANCE_SETTLE_S = 5.0                  # the y-range of a running balance is taken from this long after a run's first
+                                        # deposition on (s): before, next to nothing is pumped and the ratio jumps
+BALANCE_RANGE_PAD = 0.08                # ... and padded by this share of its span
+_THREE_SENSOR_STYLE, _ONE_LASER_STYLE = "-", "--"   # line style of a three-sensor / a one-laser measure next to it
+_BALANCE_TOP_RECT = (0.17, 0.44, 0.80, 0.48)      # top panel (figure fractions)
+_BALANCE_BOTTOM_RECT = (0.17, 0.09, 0.80, 0.27)   # bottom panel
+_BALANCE_RADIO_BOTTOM = 0.60                      # lower edge of the run radio; the all-runs legend hangs below it
+_BALANCE_MAX_LEVEL_TICKS = 14                     # up to this many speed levels each get an x tick in the level panel
 
 
 def _feature_values(profiles: list[profileData], feature: str) -> np.ndarray:
@@ -127,6 +148,31 @@ def _smooth(vals: np.ndarray, window: int) -> np.ndarray:
     return out
 
 
+class ExplanationLine:
+    """One line in a light box above a plot, centred over its main axes, that says what one feature is
+    (`profile3Dplotting.feature_explanation`) — the plots show the feature the user selected last. It sits in
+    the band above the plot title (`EXPLANATION_Y`), which is free in every 2D plot. Hidden for no feature."""
+
+    def __init__(self, fig: plt.Figure, ax: plt.Axes) -> None:
+        box = ax.get_position()
+        self.feature: "str | None" = None   # the feature explained now
+        self._text = fig.text(box.x0 + box.width / 2.0, EXPLANATION_Y, "", ha="center", va="top",
+                              fontsize=EXPLANATION_PT, color="0.2", visible=False,
+                              bbox={"boxstyle": "round,pad=0.3", "facecolor": "0.96", "edgecolor": "0.75"})
+
+    def show(self, feature: "str | None") -> None:
+        """Explain `feature` (None, or a feature without an explanation: hide the line)."""
+        text = feature_explanation(feature)
+        self.feature = feature if text else None
+        self._text.set_text(text)
+        self._text.set_visible(bool(text))
+
+    @property
+    def text(self) -> str:
+        """The line shown now ("" when hidden)."""
+        return self._text.get_text() if self._text.get_visible() else ""
+
+
 class FeatureComparisonPlot:
     """Several per-profile features/PLC channels on a shared time axis (real units for a lone visible
     curve, else a robust-normalised 0-1 overlay), with live controls: show/hide each curve, smooth
@@ -178,6 +224,10 @@ class FeatureComparisonPlot:
         self.fig = plt.figure(figsize=(17, 8.5))
         self.ax = self.fig.add_axes((0.30, 0.17, 0.35, 0.75))  # centre; room for panel left + wide legend right
         slider_ax = self.fig.add_axes((0.30, 0.06, 0.35, 0.025))
+        # the line above the plot explains the feature ticked last (`_clicked`: the shown features in the order
+        # they were ticked; unticking one falls back to the one ticked before it)
+        self._explain = ExplanationLine(self.fig, self.ax)
+        self._clicked: list[str] = [f for f in self.features if f in initial]
 
         # --- curves (fixed raw scale; drawn via _series so pre-smoothed features open smoothed) ---
         labels = []
@@ -235,6 +285,7 @@ class FeatureComparisonPlot:
             self._title_run(0)
 
         self._apply_display()  # set the initial y-axis (real units vs normalised) for the initial selection
+        self._explain.show(self._clicked[-1] if self._clicked else None)
         logger.info("Comparing %d features over %d profiles (step %d)",
                     len(self.features), len(profs), profile_step)
 
@@ -386,14 +437,19 @@ class FeatureComparisonPlot:
         txt.set_fontweight("bold" if visible else "normal")
         txt.set_color("black" if visible else "0.6")
 
-    def _on_show(self, _label: str) -> None:
+    def _on_show(self, label: str) -> None:
         """Sync curve visibility from every group's show checkboxes, then re-apply the y-axis (a lone
-        visible curve switches to real units, several back to the normalised overlay)."""
+        visible curve switches to real units, several back to the normalised overlay). The line above the plot
+        then explains `label` if it was ticked — else the shown feature ticked last before it."""
         for show_cb, feats in self._show_groups:
             for vis, f in zip(show_cb.get_status(), feats):
                 if vis != self._lines[f].get_visible():
                     self._lines[f].set_visible(vis)
                     self._style_legend(f)
+        self._clicked = [f for f in self._clicked if f != label and self._lines[f].get_visible()]
+        if label in self._lines and self._lines[label].get_visible():
+            self._clicked.append(label)
+        self._explain.show(self._clicked[-1] if self._clicked else None)
         self._apply_display()
         self.fig.canvas.draw_idle()
 
@@ -436,7 +492,8 @@ def compare_features(profiles: list[profileData], features: tuple[str, ...],
     (samples, 1 = raw). Each legend entry shows both `scale[lo-hi unit]` (what maps to 0-1) and
     `true[min-max]` (real extremes, so a clipped outlier shows as true max >> scale hi), and its text is
     bold while the curve is shown. x-axis is time from the first profile (`arrivalTime`). A list holding
-    several runs shows one run at a time, picked with a "run" radio (each run on its own time axis).
+    several runs shows one run at a time, picked with a "run" radio (each run on its own time axis). A line
+    above the plot says what the feature ticked last is (`ExplanationLine`).
 
     Args:
         profiles: processed profiles (need `arrivalTime`).
@@ -464,15 +521,36 @@ def compare_features(profiles: list[profileData], features: tuple[str, ...],
     return fc.fig
 
 
-class MassBalancePlot:
-    """Mass balance of one run over time: the volume the pumps delivered and the filament volume the sensor
-    found, each added up over the deposition time, and below them their difference.
+def _running_balance(measured_l: np.ndarray, pumped_l: np.ndarray) -> np.ndarray:
+    """The balance so far (%): cumulative measured volume / cumulative pumped volume x 100; NaN until something
+    was pumped."""
+    balance = np.full(pumped_l.shape, np.nan)
+    np.divide(PERCENT * measured_l, pumped_l, out=balance, where=pumped_l > 0.0)
+    return balance
 
-    Top panel: the two cumulative volumes (L). Bottom panel, same time axis: measured minus pumped (mL) with a
-    zero line — a constant surplus is a steady slope, a change of slope a change of the balance. Thin vertical
-    lines mark where the belt speed changes, with the new speed written at the top. Counted are the printing
-    profiles (`printing_mask`: belt moving at the scan, pump on at the deposition) from the run's first one on,
-    so the start of the print shows as well. A list holding several runs shows one at a time ("run" radio).
+
+class MassBalancePlot:
+    """Mass balance over time — of one run, or of all the runs of the list compared.
+
+    **One run.** Top panel: the volume the pumps delivered and the filament volume the sensor found, each added up
+    over the deposition time (L). Bottom panel, same time axis: the running balance — found so far / pumped so
+    far, in %, with a line at 100 %. A balance that stays the same is a level line, a change of the balance a
+    drift. Thin vertical lines mark where the belt speed changes, with the new speed written at the top.
+
+    **All runs** (several runs in the list: the first entry of the "run" radio, shown first). Top panel: the
+    running balance of every run over time. Bottom panel: the balance per belt-speed level against the belt speed
+    (`mass_balance_table` — the numbers of the printed table; levels with at least `BALANCE_MIN_LEVEL_BELT_M` of
+    belt), which compares runs whose speed schedules differ. One colour per run (`compareGroups`), named in the
+    legend under the radio.
+
+    **Three sensors against one.** A three-sensor twin keeps the one-laser area of every profile
+    (`ONE_LASER_AREA_FIELD`), so it is drawn with both setups: solid = three sensors (`area_field`, in a twin the
+    merged area), dashed = one laser. The dashed line is exactly the balance of the twin's one-laser run, which
+    therefore need not be loaded. In the all-runs view a one-laser run next to a twin is dashed as well: the line
+    style says the setup, the colour the run.
+
+    Counted over time are the printing profiles (`printing_mask`: belt moving at the scan, pump on at the
+    deposition) from the run's first one on, so the start of the print shows as well.
     """
 
     def __init__(self, profiles: list[profileData], time_unit: str = "min",
@@ -483,10 +561,19 @@ class MassBalancePlot:
         self._area_field = area_field
         deposition = np.array([np.nan if p.depositionTime is None else float(p.depositionTime) for p in profiles])
         pumped = pumped_volumes(profiles)
-        measured = deposited_volumes(profiles, area_field)
+        # the area measures: `area_field`, and for a run that carries it (a three-sensor twin) its one-laser area
+        with_one_laser = area_field != ONE_LASER_AREA_FIELD
+        fields = (area_field, ONE_LASER_AREA_FIELD) if with_one_laser else (area_field,)
+        measured = {field: deposited_volumes(profiles, field) for field in fields}
+        carries_one_laser = np.isfinite(_feature_values(profiles, ONE_LASER_AREA_FIELD))
         level = channel_levels(profiles, BELT_SPEED)
         counted = printing_mask(profiles) & np.isfinite(pumped) & np.isfinite(deposition)
-        # per run: time from its first counted profile, the two cumulative volumes (L), where the speed changes
+        # the balance per run and speed level (the printed table's numbers), for the all-runs view
+        level_rows: dict[str, list[dict]] = {}
+        for row in mass_balance_table(profiles, fields):
+            if row["level"] is not None and row["belt_m"] >= BALANCE_MIN_LEVEL_BELT_M:
+                level_rows.setdefault(row["run"], []).append(row)
+        # per run: time from its first counted profile, the cumulative volumes (L), where the speed changes
         self._curves: list[dict] = []
         for run in compare_groups(profiles, "run"):
             idx = np.flatnonzero(run.mask & counted)
@@ -497,47 +584,100 @@ class MassBalancePlot:
             held = np.flatnonzero(np.isfinite(level[idx]))            # profiles on a held belt speed
             speeds = level[idx][held]
             first = np.flatnonzero(np.append(True, speeds[1:] != speeds[:-1]))  # first profile of every stretch
+            twin = with_one_laser and bool(carries_one_laser[run.mask].any())
+            volumes = {field: np.cumsum(measured[field][idx]) * M3_TO_LITRES
+                       for field in (fields if twin else fields[:1])}
+            rows = level_rows.get(run.label, [])
             self._curves.append({
-                "label": run.label, "material": profiles[int(idx[0])].material or "", "time": time,
-                "pumped": np.cumsum(pumped[idx]) * M3_TO_LITRES,
-                "measured": np.cumsum(measured[idx]) * M3_TO_LITRES,
-                "steps": [(float(time[held[k]]), float(speeds[k])) for k in first]})
+                "label": run.label, "material": profiles[int(idx[0])].material or "", "colour": run.colour,
+                "time": time, "pumped": np.cumsum(pumped[idx]) * M3_TO_LITRES,
+                "measured": volumes[area_field],   # the cumulative volume by `area_field`
+                "volumes": volumes,                # ... and by every measure the run is drawn with (a twin: two)
+                "steps": [(float(time[held[k]]), float(speeds[k])) for k in first],
+                "level_speed": np.array([row["level"] for row in rows], dtype=float),
+                "level_balance": {field: np.array([row["balance"].get(field, np.nan) for row in rows], dtype=float)
+                                  for field in volumes}})
         if not self._curves:
             raise ValueError("no printing profiles with a pump flow, a belt speed and a deposition time")
 
         self.fig = plt.figure(figsize=(14, 8))
-        self.ax = self.fig.add_axes((0.17, 0.44, 0.80, 0.48))
-        self.diff_ax = self.fig.add_axes((0.17, 0.09, 0.80, 0.27), sharex=self.ax)
+        self.ax = self.fig.add_axes(_BALANCE_TOP_RECT)
+        self.balance_ax = self.fig.add_axes(_BALANCE_BOTTOM_RECT, sharex=self.ax)  # one run: running balance, same time axis
+        self.level_ax = self.fig.add_axes(_BALANCE_BOTTOM_RECT)                    # all runs: balance per speed level
+        self._run_legend = None   # all-runs view: which colour is which run (+ the two line styles)
         self._run_radio = None
+        self._view: "int | None" = 0   # the run shown (its index), or None = all runs
         if len(self._curves) > 1:
-            run_ax = self.fig.add_axes((0.01, 0.60, 0.115, min(0.32, 0.04 + 0.03 * len(self._curves))),
+            self._view = None
+            labels = [ALL_RUNS] + [curve["label"] for curve in self._curves]
+            run_ax = self.fig.add_axes((0.01, _BALANCE_RADIO_BOTTOM, 0.115, min(0.32, 0.04 + 0.03 * len(labels))),
                                        frame_on=True)
             run_ax.set_title("run", fontsize=10)
-            self._run_radio = RadioButtons(run_ax, [curve["label"] for curve in self._curves], active=0)
+            self._run_radio = RadioButtons(run_ax, labels, active=0)
             for text in self._run_radio.labels:
                 text.set_fontsize(8)
             self._run_radio.on_clicked(self._on_run)
-        self._draw(0)
+        self._draw(self._view)
         logger.info("Mass balance over time: %d run(s), area measure %s", len(self._curves), area_field)
 
     def _on_run(self, label: str) -> None:
-        """Run radio: show another run."""
-        self._draw([curve["label"] for curve in self._curves].index(label))
+        """Run radio: show another run, or all runs compared."""
+        self._draw(None if label == ALL_RUNS else [curve["label"] for curve in self._curves].index(label))
         self.fig.canvas.draw_idle()
 
-    def _draw(self, index: int) -> None:
-        """Draw run `index`: the two cumulative volumes, their difference, the speed changes."""
+    def _draw(self, view: "int | None") -> None:
+        """Draw run `view`, or with None all runs compared."""
+        self._view = view
+        for axes in (self.ax, self.balance_ax, self.level_ax):
+            axes.clear()
+        if self._run_legend is not None:
+            self._run_legend.remove()
+            self._run_legend = None
+        one_run = view is not None
+        self.balance_ax.set_visible(one_run)
+        self.level_ax.set_visible(not one_run)
+        self.ax.tick_params(labelbottom=not one_run)   # one run: the balance panel below carries the time axis
+        if one_run:
+            self._draw_run(view)
+        else:
+            self._draw_all()
+        for axes in (self.ax, self.balance_ax, self.level_ax):
+            axes.grid(True, alpha=0.3)
+
+    def _balance_limits(self, lines: list[tuple[np.ndarray, np.ndarray]]) -> tuple[float, float]:
+        """The y-range for running balances given as (time, balance): what they reach from `BALANCE_SETTLE_S`
+        after the first deposition on (a run shorter than that: all of it), 100 % included, padded."""
+        settle = BALANCE_SETTLE_S / _SECONDS_PER[self._time_unit]
+        values = [PERCENT]
+        for time, balance in lines:
+            finite = np.isfinite(balance)
+            late = balance[finite & (time >= settle)]
+            if late.size == 0:
+                late = balance[finite]
+            if late.size:
+                values += [float(late.min()), float(late.max())]
+        low, high = min(values), max(values)
+        pad = BALANCE_RANGE_PAD * max(high - low, 1.0)
+        return low - pad, high + pad
+
+    def _draw_run(self, index: int) -> None:
+        """One run: the cumulative volumes, the running balance below them, the speed changes."""
         curve = self._curves[index]
-        time, pumped, measured = curve["time"], curve["pumped"], curve["measured"]
-        self.ax.clear()
-        self.diff_ax.clear()
+        time, pumped = curve["time"], curve["pumped"]
+        twin = len(curve["volumes"]) > 1
         self.ax.plot(time, pumped, color="0.25", lw=1.8, label="pumped")
-        self.ax.plot(time, measured, color="tab:blue", lw=1.8, label=f"measured ({self._area_field})")
-        self.diff_ax.plot(time, (measured - pumped) * _LITRES_TO_ML, color="tab:blue", lw=1.5)
-        self.diff_ax.axhline(0.0, color="0.45", linewidth=0.8)
+        balances = []
+        for field, volume in curve["volumes"].items():
+            one_laser = twin and field == ONE_LASER_AREA_FIELD
+            style = _ONE_LASER_STYLE if one_laser else _THREE_SENSOR_STYLE
+            setup = (", one laser" if one_laser else ", three sensors") if twin else ""
+            self.ax.plot(time, volume, style, color="tab:blue", lw=1.8, label=f"measured{setup} ({field})")
+            balances.append((time, _running_balance(volume, pumped)))
+            self.balance_ax.plot(time, balances[-1][1], style, color="tab:blue", lw=1.5)
+        self.balance_ax.axhline(PERCENT, color="0.45", linewidth=0.8)
         label_y = self.ax.get_xaxis_transform()  # x in data coordinates, y in axes fraction
         for moment, speed in curve["steps"]:
-            for axes in (self.ax, self.diff_ax):
+            for axes in (self.ax, self.balance_ax):
                 axes.axvline(moment, color="0.6", linewidth=0.7, linestyle=":")
             self.ax.text(moment, 0.99, f" {speed:g}", transform=label_y, ha="left", va="top", fontsize=8,
                          color="0.35")
@@ -546,21 +686,64 @@ class MassBalancePlot:
                           fontsize=12)
         self.ax.set_ylabel("cumulative volume [L]", fontsize=12)
         self.ax.legend(loc="center left", fontsize=10)
-        self.ax.grid(True, alpha=0.3)
-        self.ax.tick_params(labelbottom=False)
-        self.diff_ax.set_ylabel("measured - pumped [mL]", fontsize=12)
-        self.diff_ax.set_xlabel(f"time since the first deposition [{self._time_unit}]", fontsize=12)
-        self.diff_ax.grid(True, alpha=0.3)
+        self.balance_ax.set_ylabel("measured / pumped so far [%]", fontsize=12)
+        self.balance_ax.set_ylim(*self._balance_limits(balances))
+        self.balance_ax.set_xlabel(f"time since the first deposition [{self._time_unit}]", fontsize=12)
         self.ax.set_xlim(0.0, float(time[-1]) if time[-1] > 0 else 1.0)
+
+    def _draw_all(self) -> None:
+        """All runs compared: every run's running balance over time, and its balance per belt-speed level."""
+        any_twin = any(len(curve["volumes"]) > 1 for curve in self._curves)
+        balances = []
+        for curve in self._curves:
+            twin = len(curve["volumes"]) > 1
+            for field, volume in curve["volumes"].items():
+                # the line style says the setup: a twin's own measure is the three-sensor one, its second measure
+                # and — next to a twin — the measure of a one-laser run are one-laser ones
+                one_laser = (field == ONE_LASER_AREA_FIELD) if twin else any_twin
+                style = _ONE_LASER_STYLE if one_laser else _THREE_SENSOR_STYLE
+                balances.append((curve["time"], _running_balance(volume, curve["pumped"])))
+                self.ax.plot(curve["time"], balances[-1][1], style, color=curve["colour"], lw=1.5)
+                self.level_ax.plot(curve["level_speed"], curve["level_balance"][field], style,
+                                   color=curve["colour"], lw=1.5, marker="o", markersize=4)
+        for axes in (self.ax, self.level_ax):
+            axes.axhline(PERCENT, color="0.45", linewidth=0.8, zorder=1)
+        self.ax.set_title(f"Mass balance of {len(self._curves)} runs — filament volume found / volume pumped",
+                          fontsize=12)
+        self.ax.set_ylabel("measured / pumped so far [%]", fontsize=12)
+        self.ax.set_ylim(*self._balance_limits(balances))
+        self.ax.set_xlabel(f"time since the first deposition [{self._time_unit}]", fontsize=12)
+        longest = max(float(curve["time"][-1]) for curve in self._curves)
+        self.ax.set_xlim(0.0, longest if longest > 0 else 1.0)
+        self.level_ax.set_ylabel("balance per speed level [%]", fontsize=12)
+        unit = FEATURE_DISPLAY[BELT_SPEED][2]
+        self.level_ax.set_xlabel(f"{BELT_SPEED} [{unit}]", fontsize=12)
+        levels = np.unique(np.concatenate([curve["level_speed"] for curve in self._curves]))
+        if 0 < levels.size <= _BALANCE_MAX_LEVEL_TICKS:   # a tick at every speed level
+            self.level_ax.set_xticks(levels, [f"{value:g}" for value in levels])
+        # which colour is which run — and, with a twin among them, which line style is which setup
+        handles = [Line2D([], [], color=curve["colour"], lw=2.0) for curve in self._curves]
+        names = [curve["label"] for curve in self._curves]
+        if any_twin:
+            handles += [Line2D([], [], color="0.3", lw=1.5, linestyle=style)
+                        for style in (_THREE_SENSOR_STYLE, _ONE_LASER_STYLE)]
+            names += ["three sensors", "one laser"]
+        self._run_legend = self.fig.legend(handles, names, loc="upper left", fontsize=8, frameon=False,
+                                           bbox_to_anchor=(0.005, _BALANCE_RADIO_BOTTOM - 0.02),
+                                           handlelength=1.8, borderaxespad=0.0)
 
 
 def plot_mass_balance(profiles: list[profileData], time_unit: str = "min",
                       area_field: str = BALANCE_AREA_FIELD, show: bool = True) -> plt.Figure:
-    """Plot the mass balance of a run over time (`MassBalancePlot`): the cumulative pumped volume and the
-    cumulative filament volume the sensor found, and their difference.
+    """Plot the mass balance over time (`MassBalancePlot`): for one run the cumulative pumped volume, the
+    cumulative filament volume the sensor found and the running balance in %; for several runs also all of them
+    compared (running balance over time, balance per belt-speed level).
 
     Args:
-        profiles: processed profiles of one or several runs (several: one shown at a time, "run" radio).
+        profiles: processed profiles of one or several runs. Several: the "run" radio shows them all compared
+            ("all runs", the view it opens with) or one at a time. A three-sensor twin is drawn with both
+            setups (its merged area solid, the one-laser area it keeps dashed), so its one-laser run need not
+            be loaded for the comparison.
         time_unit: "min" or "s" for the x-axis.
         area_field: the area measure the filament volume is built on (a `profileData` area field).
         show: call `plt.show()` before returning (set False for headless use).

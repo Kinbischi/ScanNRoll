@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from featureComparison import plot_mass_balance  # noqa: E402
+from featureComparison import ALL_RUNS, ONE_LASER_AREA_FIELD, plot_mass_balance  # noqa: E402
 from featurePlcTrends import FeaturePlcPlot  # noqa: E402
 from profilePointsClass import NOZZLE_AREA_M2, profileData  # noqa: E402
 from profileProcessingAlgorithms import (  # noqa: E402
@@ -187,3 +187,103 @@ def test_an_area_measure_no_profile_carries_gets_no_column() -> None:
     lines = mass_balance_lines(run)
     assert "areaTopDown" in lines[1] and "areaSimpson" not in lines[1]
     assert "areaShoelace 100.0 - 100.0 %; areaTopDown 107.5 - 107.5 %" in lines[-2]
+
+
+# --- the plot over time: the balance in %, all runs compared, three sensors against one ------------------------
+def _twin(run: list[profileData], share: float = 0.9) -> list[profileData]:
+    """Make `run` a three-sensor twin: its area becomes the merged one (`share` of the one-laser area), and the
+    one-laser area of every profile is kept beside it."""
+    for p in run:
+        p.areaTopDown = p.areaShoelace
+        p.areaShoelace = p.areaShoelace * share if p.isSegment else np.nan
+        p.areaSimpson = np.nan
+    return run
+
+
+def _data_lines(axes: plt.Axes) -> list:
+    """The curves of an axes, without its straight reference lines (100 %, speed changes)."""
+    return [line for line in axes.lines if len(line.get_xdata()) > 2]
+
+
+def test_the_lower_panel_is_the_running_balance_in_percent() -> None:
+    run = _run("A", "X", 0.0, [(0.1, 2000), (0.2, 2000)])     # 100 % at 0.1 m/s, then 200 % at 0.2 m/s
+    balance = plot_mass_balance(run, show=False)._mass_balance
+    assert balance._view == 0 and balance.balance_ax.get_visible() and not balance.level_ax.get_visible()
+    (line,) = _data_lines(balance.balance_ax)
+    curve = balance._curves[0]
+    running = line.get_ydata()
+    assert running[1:] == pytest.approx(100.0 * curve["measured"][1:] / curve["pumped"][1:])
+    assert np.isnan(running[0])                               # nothing pumped yet at the first profile
+    assert running[1500] == pytest.approx(100.0, abs=0.1) and running[-1] == pytest.approx(150.0, abs=0.2)
+    assert "%" in balance.balance_ax.get_ylabel()
+    low, high = balance.balance_ax.get_ylim()
+    assert low < 100.0 and high > 150.0                       # everything it reaches, and the line at 100 %
+    assert any(set(ref.get_ydata()) == {100.0} for ref in balance.balance_ax.lines)
+    assert [text.get_text() for text in balance.ax.get_legend().get_texts()] == ["pumped", "measured (areaShoelace)"]
+    plt.close("all")
+
+
+def test_the_range_of_the_running_balance_leaves_out_the_first_seconds() -> None:
+    run = _run("A", "X", 0.0, [(0.1, 4000)])
+    for p in run[:50]:                                        # the first 0.5 s: five times the cross-section
+        p.areaShoelace = 5.0 * BALANCED_AREA
+    balance = plot_mass_balance(run, time_unit="s", show=False)._mass_balance
+    (line,) = _data_lines(balance.balance_ax)
+    assert np.nanmax(line.get_ydata()) == pytest.approx(500.0, abs=1.0)
+    # 5 s after the first deposition the balance so far is (0.5 s x 5 + 4.5 s) / 5 s = 140 %: the range starts there
+    assert 140.0 < balance.balance_ax.get_ylim()[1] < 150.0
+    plt.close("all")
+
+
+def test_several_runs_open_with_all_runs_compared() -> None:
+    a = _run("A", "X", 0.0, [(0.1, 2000), (0.2, 2000)], gap_every=100)
+    b = _run("B", "Y", 3600.0, [(0.1, 2000)], area=BALANCED_AREA / 2)
+    balance = plot_mass_balance(a + b, show=False)._mass_balance
+    assert balance._view is None and [t.get_text() for t in balance._run_radio.labels] == [ALL_RUNS, "A", "B"]
+    assert balance.level_ax.get_visible() and not balance.balance_ax.get_visible()
+    table = {(r["run"], r["level"]): r["balance"]["areaShoelace"] for r in mass_balance_table(a + b)}
+    over_time, per_level = _data_lines(balance.ax), balance.level_ax.lines[:2]
+    assert len(over_time) == 2                                # one running balance per run
+    assert over_time[1].get_ydata()[-1] == pytest.approx(50.0, abs=0.1)
+    assert list(per_level[0].get_xdata()) == [0.1, 0.2]       # run A: the numbers of the table, against the speed
+    assert list(per_level[0].get_ydata()) == pytest.approx([table[("A", 0.1)], table[("A", 0.2)]])
+    assert list(per_level[1].get_ydata()) == pytest.approx([table[("B", 0.1)]])
+    assert [line.get_linestyle() for line in over_time] == ["-", "-"]             # no twin: nothing is dashed
+    assert [t.get_text() for t in balance._run_legend.get_texts()] == ["A", "B"]  # which colour is which run
+    assert over_time[0].get_color() != over_time[1].get_color()
+    balance._run_radio.set_active(1)                          # run A alone: volumes on top, its balance below
+    assert balance._view == 0 and balance.balance_ax.get_visible() and not balance.level_ax.get_visible()
+    assert balance._run_legend is None and "cumulative volume" in balance.ax.get_ylabel()
+    balance._run_radio.set_active(0)                          # ... and back
+    assert balance._view is None and balance._run_legend is not None and len(_data_lines(balance.ax)) == 2
+    plt.close("all")
+
+
+def test_a_twin_is_drawn_with_both_setups_so_its_one_laser_run_need_not_be_loaded() -> None:
+    stretches = [(0.1, 2000), (0.2, 2000)]
+    twin = _twin(_run("A_3L", "X, 3 lasers", 0.0, stretches, gap_every=100))
+    one = _run("A", "X", 0.0, stretches, gap_every=100)       # the same capture, one laser
+    balance = plot_mass_balance(twin + one, show=False)._mass_balance
+    of_twin, of_one = balance._curves
+    assert tuple(of_twin["volumes"]) == ("areaShoelace", ONE_LASER_AREA_FIELD) and tuple(of_one["volumes"]) == ("areaShoelace",)
+    assert of_twin["volumes"][ONE_LASER_AREA_FIELD] == pytest.approx(of_one["measured"])   # exactly the one-laser run
+    assert of_twin["measured"] == pytest.approx(0.9 * of_one["measured"])
+    assert of_twin["level_balance"][ONE_LASER_AREA_FIELD] == pytest.approx(of_one["level_balance"]["areaShoelace"])
+    # all runs: the line style says the setup (solid = three sensors, dashed = one laser), the colour the run
+    lines = _data_lines(balance.ax)
+    assert [line.get_linestyle() for line in lines] == ["-", "--", "--"]
+    assert lines[0].get_color() == lines[1].get_color() != lines[2].get_color()
+    assert [line.get_linestyle() for line in balance.level_ax.lines[:3]] == ["-", "--", "--"]
+    assert [t.get_text() for t in balance._run_legend.get_texts()] == ["A_3L", "A", "three sensors", "one laser"]
+    balance._run_radio.set_active(1)                          # the twin alone: both measures, named in the legend
+    assert [text.get_text() for text in balance.ax.get_legend().get_texts()] == [
+        "pumped", "measured, three sensors (areaShoelace)", f"measured, one laser ({ONE_LASER_AREA_FIELD})"]
+    assert [line.get_linestyle() for line in _data_lines(balance.balance_ax)] == ["-", "--"]
+    balance._run_radio.set_active(2)                          # the one-laser run alone: as without a twin
+    assert [line.get_linestyle() for line in _data_lines(balance.balance_ax)] == ["-"]
+    plt.close("all")
+    # the one-laser area as the measure itself: no second measure beside it
+    alone = plot_mass_balance(_twin(_run("A_3L", "X", 0.0, stretches)), area_field=ONE_LASER_AREA_FIELD,
+                              show=False)._mass_balance
+    assert tuple(alone._curves[0]["volumes"]) == (ONE_LASER_AREA_FIELD,)
+    plt.close("all")

@@ -9,6 +9,45 @@ This project does not yet use formal version numbers; changes accumulate under
 ## [Unreleased]
 
 ### Added
+- **Every plot says what the selected feature is; the mass balance of all runs compared, in %; the print-head
+  pressure as a feature of the stepwise plot** (2026-12-16).
+  - **Explanation of the selected feature.** `profile3Dplotting.FEATURE_EXPLANATION` holds one short line per
+    feature (one entry per `FEATURE_DISPLAY` key, at most `EXPLANATION_MAX_CHARS` = 110 characters, no unit —
+    the axis carries it); `feature_explanation()` gives it as `<feature> — <what it is>`. The four 2D plots
+    show it in a light box above the plot title (`featureComparison.ExplanationLine`; the band above the title
+    is free in all of them, so nothing is covered), the heat map in a line or two under its title
+    (`plottingClass._set_explanation`: one text actor, only its text changes). Explained is the feature
+    **clicked last**: in the feature-vs-time plot the curve ticked last (unticking falls back to the one ticked
+    before); in the stepwise and continuous plots the y feature ticked last or the x channel / x subject,
+    whichever was clicked last; in the proportionality plot the feature of the term clicked last (its feature
+    or its power; a term switched off: the axis' first term); in the heat map the active feature. Nothing
+    shown: no line.
+  - **Mass-balance plot** (`featureComparison.MassBalancePlot`). (1) The lower panel of the one-run view is
+    now the **running balance in %** (filament volume found so far / volume pumped so far, a line at 100 %) in
+    place of measured − pumped in mL; its y-range is taken from 5 s after the first deposition on
+    (`BALANCE_SETTLE_S`: before that next to nothing is pumped and the ratio jumps). (2) With several runs the
+    run radio has a new first entry **"all runs"**, the view the plot opens with: on top every run's running
+    balance over time, below it the balance per belt-speed level against the belt speed
+    (`mass_balance_table` — the numbers of the printed table; levels with at least 0.5 m of belt), which
+    compares runs whose speed schedules differ. One colour per run (`compareGroups`), named in a legend under
+    the radio. (3) **Three sensors against one from the twin alone**: a three-sensor twin keeps the one-laser
+    area of every profile (`areaTopDown`, `ONE_LASER_AREA_FIELD`), so it is drawn with both setups — solid =
+    three sensors, dashed = one laser. The dashed line is exactly the balance of the twin's one-laser run
+    (checked on Exp1Ok: per level 104.1 / 105.4 / 105.4 / 105.4 / 106.0 / 110.4 % from the twin and from the
+    one-laser run), so only the twins need loading. In the all-runs view a one-laser run next to a twin is
+    dashed too: the line style says the setup, the colour the run. The cumulative volumes, the time axis and
+    the speed marks of the one-run view are unchanged.
+  - **Print-head pressure**: `pressurePrintHead` is now among the y features of the stepwise plot
+    (`dataAnalysisSetup.PLC_FEATURES`, next to `pipePressureDifference`), so it can be read per belt-speed /
+    draw-ratio level. It was already offered in the heat map, the feature-vs-time plot, the continuous plot
+    (both axes) and the proportionality plot.
+  - Checked on real data (Exp1Good alone; Exp1Ok_3L + Exp1Ok; six twins), pictures of all six cells before and
+    after: outside the new line the 2D plots are pixel-identical (stepwise: also outside its feature panel,
+    which has one row more); the heat map differs only where the explanation stands; the mass-balance curves
+    (time, pumped, measured, speed marks) are identical number for number, and for one run the upper panel is
+    pixel-identical. Six twins: the all-runs view builds in 5 s. Regression check: cache identical, the only
+    differences are the 17 new `pressurePrintHead` entries of the stepwise numbers — baseline re-saved. Tests:
+    new `tests/test_feature_explanation.py` (9), four more in `tests/test_mass_balance.py`.
 - **Three sensors, step 5: the water/clay 2 runs as the test on beads without undercut — Exp4, Exp5 and
   Exp6_2 processed, one laser and three sensors** (2026-12-12; first caches of these runs, new files only:
   `<raw>_processed.h5` and `<raw>_processed3.h5`).
